@@ -71,4 +71,13 @@
     <string name="cd_hero_art">Candlelit notebook and vinyl record</string>
     <string name="cd_studio_banner">Golden soundwave ribbons turning into ink</string>
     <string name="cd_empty_anthology">Open poetry book with olive sprig</string>
+    <string name="search_song_title">Find a song automatically</string>
+    <string name="search_song_subtitle">Search free lyrics libraries by song title or artist, or paste manually below.</string>
+    <string name="search_song_hint">Type a song title (e.g. Yellow, Hallelujah)…</string>
+    <string name="search_cta">Search</string>
+    <string name="searching_songs">Searching lyrics…</string>
+    <string name="search_no_results">No matching lyrics found. Try adding the artist name or paste them below.</string>
+    <string name="voice_section_title">Narrator voice</string>
+    <string name="cd_toggle_theme">Switch light or dark theme</string>
+    <string name="use_device_voice">Use Device voice</string>
 </resources>

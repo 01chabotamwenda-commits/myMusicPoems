@@ -14,6 +14,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -30,12 +33,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.ThemeMode
 import com.google.firebase.auth.FirebaseUser
 
 @Composable
 fun AccountDialog(
     user: FirebaseUser,
     poemCount: Int,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     onDismiss: () -> Unit,
     onSignOut: () -> Unit,
 ) {
@@ -88,7 +94,7 @@ fun AccountDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -105,6 +111,45 @@ fun AccountDialog(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
+
+                // Tactile Light / Dark / System Theme Picker
+                Text(
+                    text = "Appearance",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ThemeMode.entries.forEach { mode ->
+                        val icon = when (mode) {
+                            ThemeMode.LIGHT -> Icons.Rounded.LightMode
+                            ThemeMode.DARK -> Icons.Rounded.DarkMode
+                            ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                        }
+                        TactileChip(
+                            selected = themeMode == mode,
+                            onClick = { onThemeModeChange(mode) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("theme_mode_${mode.name.lowercase()}"),
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "Synced privately to your Google account.",

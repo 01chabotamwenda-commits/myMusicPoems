@@ -4,6 +4,10 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -45,17 +49,13 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -69,7 +69,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.audio.RecitationState
 import com.example.audio.RecitationStatus
+import com.example.audio.RecitationVoice
 import com.example.audio.buildRecitationLines
 import com.example.data.PoemMood
 import com.example.data.PoemRecord
@@ -95,6 +95,10 @@ import com.example.data.PoeticForm
 import com.example.data.toShareableText
 import com.example.ui.CraftUiState
 import com.example.ui.components.PoemMoodBadge
+import com.example.ui.components.TactileButton
+import com.example.ui.components.TactileCard
+import com.example.ui.components.TactileChip
+import com.example.ui.components.TactileIconButton
 import com.example.ui.theme.PoemVerseStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,6 +113,9 @@ fun ReadingRoomScreen(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onStop: () -> Unit,
+    onSeekFraction: (Float) -> Unit,
+    onSelectVoice: (RecitationVoice) -> Unit,
+    onUseDeviceFallback: () -> Unit,
     onPaceChange: (Float) -> Unit,
     onToggleLike: () -> Unit,
     onSaveIfUnsaved: () -> Unit,
@@ -139,16 +146,19 @@ fun ReadingRoomScreen(
                     containerColor = MaterialTheme.colorScheme.background,
                 ),
                 navigationIcon = {
-                    IconButton(
+                    TactileIconButton(
                         onClick = {
                             onStop()
                             onBack()
                         },
-                        modifier = Modifier.testTag("reading_back_button"),
+                        modifier = Modifier
+                            .padding(start = 6.dp)
+                            .testTag("reading_back_button"),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.cd_back),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 },
@@ -169,18 +179,19 @@ fun ReadingRoomScreen(
                             Text(stringResource(R.string.save_to_anthology))
                         }
                     }
-                    IconButton(
+                    TactileIconButton(
                         onClick = onToggleLike,
+                        contentColor = if (poem.liked) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("reading_favorite_button"),
                     ) {
                         Icon(
                             imageVector = if (poem.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = stringResource(R.string.cd_favorite),
-                            tint = if (poem.liked) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
-                    IconButton(
+                    TactileIconButton(
                         onClick = {
                             val sendIntent = Intent().apply {
                                 action = Intent.ACTION_SEND
@@ -194,15 +205,19 @@ fun ReadingRoomScreen(
                         Icon(
                             imageVector = Icons.Rounded.Share,
                             contentDescription = stringResource(R.string.cd_share),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
-                    IconButton(
+                    TactileIconButton(
                         onClick = { showDeleteDialog = true },
-                        modifier = Modifier.testTag("delete_poem_button"),
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .testTag("delete_poem_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = stringResource(R.string.cd_delete),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 },
@@ -215,6 +230,9 @@ fun ReadingRoomScreen(
                 onPause = onPause,
                 onResume = onResume,
                 onStop = onStop,
+                onSeekFraction = onSeekFraction,
+                onSelectVoice = onSelectVoice,
+                onUseDeviceFallback = onUseDeviceFallback,
                 onPaceChange = onPaceChange,
             )
         },
@@ -233,7 +251,7 @@ fun ReadingRoomScreen(
                     .align(Alignment.TopCenter),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                // Header: Title + Song Origin + Mood pills
+                // Header
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = poem.poemTitle,
@@ -286,7 +304,7 @@ fun ReadingRoomScreen(
                     }
                 }
 
-                // Segmented View Toggle + Reshape mood action
+                // Segmented Toggle + Tactile Mood Reshape button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -313,19 +331,16 @@ fun ReadingRoomScreen(
                             Text(stringResource(R.string.tab_lyrics))
                         }
                     }
-                    OutlinedButton(
+                    TactileChip(
+                        selected = true,
                         onClick = { showReshapeSheet = true },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("reshape_mood_button"),
+                        modifier = Modifier.testTag("reshape_mood_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Mood",
                             style = MaterialTheme.typography.labelLarge,
@@ -334,7 +349,6 @@ fun ReadingRoomScreen(
                 }
 
                 if (!showOriginalLyrics) {
-                    // Subtle Delivery Cues toggle & hint
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -363,7 +377,7 @@ fun ReadingRoomScreen(
                     }
 
                     // Poem Stanzas with Interactive Teleprompter Lines
-                    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         poem.stanzas.forEachIndexed { stanzaIdx, _ ->
                             val stanzaLines = linesByStanza[stanzaIdx].orEmpty()
                             val pauseCue = poem.pauseMarks.getOrNull(stanzaIdx)
@@ -389,13 +403,13 @@ fun ReadingRoomScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.RecordVoiceOver,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+                                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
                                             modifier = Modifier.size(13.dp),
                                         )
                                         Text(
                                             text = pauseCue.orEmpty(),
                                             style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                                            color = MaterialTheme.colorScheme.primary,
                                         )
                                     }
                                 }
@@ -404,7 +418,7 @@ fun ReadingRoomScreen(
                                     val isActiveLine = recitationState.activeLineIndex == line.globalIndex
                                     val bgColor by animateColorAsState(
                                         targetValue = if (isActiveLine) {
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f)
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                                         } else {
                                             Color.Transparent
                                         },
@@ -446,16 +460,11 @@ fun ReadingRoomScreen(
                         }
                     }
 
-                    // Editorial Coaching & Repetition Distillation Notes Card
                     if (poem.recitationNotes.isNotBlank() || poem.repetitionNote.isNotBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showCraftNotes = !showCraftNotes }
-                                .testTag("craft_notes_card"),
+                        TactileCard(
+                            depth = 3.dp,
+                            onClick = { showCraftNotes = !showCraftNotes },
+                            modifier = Modifier.testTag("craft_notes_card"),
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
@@ -520,13 +529,7 @@ fun ReadingRoomScreen(
                         }
                     }
                 } else {
-                    // Original Lyrics comparison view
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    TactileCard(depth = 3.dp) {
                         Column(
                             modifier = Modifier.padding(20.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -633,24 +636,23 @@ fun ReadingRoomScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     PoemMood.reshapeMoods.forEach { mood ->
-                        FilterChip(
+                        TactileChip(
                             selected = pickedMood == mood,
                             onClick = { pickedMood = mood },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(mood.color)
-                                )
-                            },
-                            label = { Text(mood.label) },
-                            shape = RoundedCornerShape(50),
+                            accentLipColor = mood.color,
                             modifier = Modifier.testTag("reshape_mood_chip_${mood.id.lowercase()}"),
-                        )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(mood.color)
+                            )
+                            Text(mood.label, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
 
@@ -664,28 +666,27 @@ fun ReadingRoomScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     PoeticForm.entries.forEach { formOption ->
-                        FilterChip(
+                        TactileChip(
                             selected = pickedForm == formOption,
                             onClick = { pickedForm = formOption },
-                            label = { Text(formOption.label) },
-                            shape = RoundedCornerShape(12.dp),
-                        )
+                        ) {
+                            Text(formOption.label, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
 
-                Button(
+                TactileButton(
                     onClick = {
                         showReshapeSheet = false
                         onStop()
                         onReshape(pickedMood, pickedForm)
                     },
-                    shape = RoundedCornerShape(16.dp),
+                    depth = 5.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
                         .testTag("apply_reshape_button"),
                 ) {
                     Icon(
@@ -694,7 +695,10 @@ fun ReadingRoomScreen(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.apply_mood_cta))
+                    Text(
+                        text = stringResource(R.string.apply_mood_cta),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
             }
         }
@@ -708,41 +712,138 @@ private fun RecitationConsole(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onStop: () -> Unit,
+    onSeekFraction: (Float) -> Unit,
+    onSelectVoice: (RecitationVoice) -> Unit,
+    onUseDeviceFallback: () -> Unit,
     onPaceChange: (Float) -> Unit,
 ) {
     val isPlaying = recitationState.status == RecitationStatus.PLAYING
     val isPaused = recitationState.status == RecitationStatus.PAUSED
-    val isPreparing = recitationState.status == RecitationStatus.PREPARING
+    val isBusy = recitationState.status == RecitationStatus.SYNTHESIZING ||
+        recitationState.status == RecitationStatus.PREPARING
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 8.dp,
+        shadowElevation = 10.dp,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!recitationState.statusMessage.isNullOrBlank()) {
-                Text(
-                    text = recitationState.statusMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // AI Narrator Voice Picker Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RecitationVoice.entries.forEach { voice ->
+                    val selected = recitationState.selectedVoice == voice
+                    TactileChip(
+                        selected = selected,
+                        onClick = { onSelectVoice(voice) },
+                        modifier = Modifier.testTag("voice_chip_${voice.id.lowercase()}"),
+                    ) {
+                        if (voice.isAiVoice) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                        Text(
+                            text = voice.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+
+            // Status / Live Waveform Row
+            AnimatedVisibility(
+                visible = !recitationState.statusMessage.isNullOrBlank() || isPlaying,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (isPlaying) {
+                        MiniWaveformIndicator()
+                    }
+                    Text(
+                        text = recitationState.statusMessage
+                            ?: "${recitationState.selectedVoice.displayName} · ${recitationState.selectedVoice.subtitle}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                    )
+                    if (recitationState.isUsingAiAudio && recitationState.durationMs > 0) {
+                        Text(
+                            text = "${formatMs(recitationState.positionMs)} / ${formatMs(recitationState.durationMs)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
+            // AI Audio Progress Scrubber
+            if (recitationState.isUsingAiAudio && recitationState.durationMs > 0) {
+                Slider(
+                    value = recitationState.progressFraction,
+                    onValueChange = onSeekFraction,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(26.dp)
+                        .testTag("recite_seek_slider"),
                 )
             }
 
+            // Error notice with one-tap Device Voice fallback
+            if (!recitationState.errorBanner.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = recitationState.errorBanner,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onUseDeviceFallback,
+                            modifier = Modifier.testTag("use_device_voice_button"),
+                        ) {
+                            Text(stringResource(R.string.use_device_voice))
+                        }
+                    }
+                }
+            }
+
+            // Controls Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Button(
+                TactileButton(
                     onClick = {
                         when {
                             isPlaying -> onPause()
@@ -750,12 +851,16 @@ private fun RecitationConsole(
                             else -> onPlay()
                         }
                     },
-                    shape = RoundedCornerShape(50),
+                    enabled = !isBusy,
+                    depth = 4.dp,
+                    contentPaddingHorizontal = 16.dp,
+                    contentPaddingVertical = 10.dp,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
-                        .height(48.dp)
+                        .widthIn(min = 132.dp)
                         .testTag("recite_play_pause_button"),
                 ) {
-                    if (isPreparing) {
+                    if (isBusy) {
                         CircularProgressIndicator(
                             color = MaterialTheme.colorScheme.onPrimary,
                             strokeWidth = 2.dp,
@@ -774,21 +879,23 @@ private fun RecitationConsole(
                         text = when {
                             isPlaying -> stringResource(R.string.pause_label)
                             isPaused -> stringResource(R.string.resume_label)
-                            isPreparing -> stringResource(R.string.tts_preparing)
+                            recitationState.status == RecitationStatus.SYNTHESIZING -> "Voicing…"
+                            isBusy -> "Loading…"
                             else -> stringResource(R.string.recite_label)
                         },
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
 
-                if (isPlaying || isPaused) {
-                    IconButton(
+                if (isPlaying || isPaused || isBusy) {
+                    TactileIconButton(
                         onClick = onStop,
                         modifier = Modifier.testTag("recite_stop_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Stop,
                             contentDescription = stringResource(R.string.cd_stop_recitation),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }
@@ -813,10 +920,49 @@ private fun RecitationConsole(
                         value = recitationState.paceMultiplier,
                         onValueChange = onPaceChange,
                         valueRange = 0.75f..1.25f,
-                        modifier = Modifier.testTag("recite_pace_slider"),
+                        modifier = Modifier
+                            .height(26.dp)
+                            .testTag("recite_pace_slider"),
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun MiniWaveformIndicator() {
+    val transition = rememberInfiniteTransition(label = "eq")
+    val bars = listOf(0, 150, 300, 100)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.height(14.dp),
+    ) {
+        bars.forEachIndexed { idx, delay ->
+            val heightFrac by transition.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 480 + delay, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "bar_$idx",
+            )
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height((14f * heightFrac).dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+        }
+    }
+}
+
+private fun formatMs(ms: Int): String {
+    val totalSecs = (ms / 1000).coerceAtLeast(0)
+    val mins = totalSecs / 60
+    val secs = totalSecs % 60
+    return String.format("%d:%02d", mins, secs)
 }

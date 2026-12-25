@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,11 +26,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +47,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
@@ -61,6 +57,9 @@ import com.example.data.PoemRecord
 import com.example.ui.AnthologyFilterState
 import com.example.ui.AnthologyUiState
 import com.example.ui.components.PoemMoodBadge
+import com.example.ui.components.TactileButton
+import com.example.ui.components.TactileCard
+import com.example.ui.components.TactileChip
 import com.example.ui.theme.PoemVerseStyle
 
 @Composable
@@ -144,7 +143,6 @@ fun AnthologyScreen(
                             .widthIn(max = 720.dp)
                             .align(Alignment.TopCenter),
                     ) {
-                        // Search bar
                         OutlinedTextField(
                             value = filterState.searchQuery,
                             onValueChange = onSearchChange,
@@ -181,48 +179,56 @@ fun AnthologyScreen(
                                 .testTag("anthology_search_input"),
                         )
 
-                        // Filter chips
+                        // Tactile Filter chips
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            FilterChip(
+                            TactileChip(
                                 selected = filterState.selectedMoodFilter == null && !filterState.favoritesOnly,
                                 onClick = {
                                     onMoodFilterClick(null)
                                     if (filterState.favoritesOnly) onToggleFavorites()
                                 },
-                                label = { Text("${stringResource(R.string.filter_all)} (${allPoems.size})") },
-                                shape = RoundedCornerShape(50),
                                 modifier = Modifier.testTag("filter_all_chip"),
-                            )
-                            FilterChip(
+                            ) {
+                                Text(
+                                    text = "${stringResource(R.string.filter_all)} (${allPoems.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                            TactileChip(
                                 selected = filterState.favoritesOnly,
                                 onClick = onToggleFavorites,
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (filterState.favoritesOnly) Icons.Rounded.Favorite
-                                        else Icons.Rounded.FavoriteBorder,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                },
-                                label = { Text(stringResource(R.string.filter_liked)) },
-                                shape = RoundedCornerShape(50),
                                 modifier = Modifier.testTag("filter_favorites_chip"),
-                            )
+                            ) {
+                                Icon(
+                                    imageVector = if (filterState.favoritesOnly) Icons.Rounded.Favorite
+                                    else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.filter_liked),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
                             availableMoods.forEach { moodName ->
                                 val mood = PoemMood.fromNameOrDefault(moodName)
-                                FilterChip(
+                                TactileChip(
                                     selected = filterState.selectedMoodFilter.equals(moodName, ignoreCase = true),
                                     onClick = { onMoodFilterClick(moodName) },
-                                    label = { Text(mood.label) },
-                                    shape = RoundedCornerShape(50),
+                                    accentLipColor = mood.color,
                                     modifier = Modifier.testTag("filter_mood_${moodName.lowercase()}"),
-                                )
+                                ) {
+                                    Text(
+                                        text = mood.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
                             }
                         }
 
@@ -276,22 +282,19 @@ private fun PoemAnthologyCard(
         poem.stanzas.firstOrNull() ?: poem.poemBody
     }
 
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    TactileCard(
+        depth = 4.dp,
+        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
             .testTag("poem_card_${poem.id.ifBlank { "draft" }}"),
     ) {
         Row(modifier = Modifier.fillMaxWidth()) {
-            // Subtle vertical mood ribbon
             Box(
                 modifier = Modifier
-                    .width(5.dp)
-                    .height(148.dp)
-                    .background(mood.color.copy(alpha = 0.78f))
+                    .width(6.dp)
+                    .height(152.dp)
+                    .background(mood.color.copy(alpha = 0.85f))
             )
             Column(
                 modifier = Modifier
@@ -344,7 +347,10 @@ private fun PoemAnthologyCard(
 
                 Text(
                     text = excerpt,
-                    style = PoemVerseStyle.copy(fontSize = 15.spLineHeightCompat(), lineHeight = 23.spLineHeightCompat()),
+                    style = PoemVerseStyle.copy(
+                        fontSize = TextUnit(15f, TextUnitType.Sp),
+                        lineHeight = TextUnit(23f, TextUnitType.Sp),
+                    ),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
@@ -373,11 +379,6 @@ private fun PoemAnthologyCard(
         }
     }
 }
-
-private fun Int.spLineHeightCompat() = androidx.compose.ui.unit.TextUnit(
-    this.toFloat(),
-    androidx.compose.ui.unit.TextUnitType.Sp,
-)
 
 @Composable
 private fun EmptyAnthologyState(
@@ -421,12 +422,13 @@ private fun EmptyAnthologyState(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Button(
+        TactileButton(
             onClick = onGoToStudio,
-            shape = RoundedCornerShape(16.dp),
+            depth = 5.dp,
+            contentPaddingHorizontal = 24.dp,
+            contentPaddingVertical = 14.dp,
             modifier = Modifier
                 .padding(top = 6.dp)
-                .height(52.dp)
                 .testTag("empty_anthology_cta"),
         ) {
             Icon(
@@ -435,7 +437,10 @@ private fun EmptyAnthologyState(
                 modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.anthology_empty_cta))
+            Text(
+                text = stringResource(R.string.anthology_empty_cta),
+                style = MaterialTheme.typography.titleMedium,
+            )
         }
     }
 }

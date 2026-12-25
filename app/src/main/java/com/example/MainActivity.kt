@@ -1,10 +1,14 @@
 package com.example
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -20,10 +24,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -63,11 +68,15 @@ import com.example.appcheck.configureAppCheck
 import com.example.audio.RecitationPlayer
 import com.example.auth.authStateFlow
 import com.example.auth.signOut
+import com.example.data.LyricsSearchService
 import com.example.data.PoemAiService
 import com.example.data.PoemRepository
+import com.example.data.ThemeMode
+import com.example.data.ThemePreferences
 import com.example.ui.AnthologyUiState
 import com.example.ui.CadenceViewModel
 import com.example.ui.components.AccountDialog
+import com.example.ui.components.TactileIconButton
 import com.example.ui.screens.AnthologyScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ReadingRoomScreen
@@ -78,6 +87,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,8 +99,37 @@ class MainActivity : ComponentActivity() {
         // STEP 2: Enable edge-to-edge display and mount Compose hierarchy.
         enableEdgeToEdge()
         setContent {
-            CadenceTheme {
-                AppContent()
+            val prefs = remember { ThemePreferences(applicationContext) }
+            val themeMode by prefs.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+            val isSystemDark = isSystemInDarkTheme()
+            val darkTheme = when (themeMode) {
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+                ThemeMode.SYSTEM -> isSystemDark
+            }
+
+            DisposableEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    },
+                )
+                onDispose {}
+            }
+
+            CadenceTheme(darkTheme = darkTheme) {
+                AppContent(
+                    themeMode = themeMode,
+                    isDarkActive = darkTheme,
+                    preferences = prefs,
+                )
             }
         }
     }
@@ -117,7 +156,12 @@ private enum class CadenceTab(
 }
 
 @Composable
-fun AppContent(auth: FirebaseAuth = Firebase.auth) {
+fun AppContent(
+    themeMode: ThemeMode,
+    isDarkActive: Boolean,
+    preferences: ThemePreferences,
+    auth: FirebaseAuth = Firebase.auth,
+) {
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
 
@@ -125,14 +169,24 @@ fun AppContent(auth: FirebaseAuth = Firebase.auth) {
         AuthScreen(onAuthSuccess = {})
     } else {
         key(user.uid) {
-            AuthenticatedCadenceApp(user = user)
+            AuthenticatedCadenceApp(
+                user = user,
+                themeMode = themeMode,
+                isDarkActive = isDarkActive,
+                preferences = preferences,
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AuthenticatedCadenceApp(user: FirebaseUser) {
+private fun AuthenticatedCadenceApp(
+    user: FirebaseUser,
+    themeMode: ThemeMode,
+    isDarkActive: Boolean,
+    preferences: ThemePreferences,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -149,6 +203,7 @@ private fun AuthenticatedCadenceApp(user: FirebaseUser) {
                 CadenceViewModel(
                     repository = PoemRepository(db),
                     aiService = PoemAiService(),
+                    lyricsSearchService = LyricsSearchService(),
                     currentUserId = user.uid,
                 )
             }
@@ -160,8 +215,11 @@ private fun AuthenticatedCadenceApp(user: FirebaseUser) {
         onDispose { recitationPlayer.release() }
     }
 
+    val preferredVoiceId by preferences.preferredVoiceId.collectAsStateWithLifecycle(initialValue = null)
     val anthologyState by viewModel.anthologyState.collectAsStateWithLifecycle()
     val studioForm by viewModel.studioForm.collectAsStateWithLifecycle()
+    val songSearchQuery by viewModel.songSearchQuery.collectAsStateWithLifecycle()
+    val lyricsSearchState by viewModel.lyricsSearchState.collectAsStateWithLifecycle()
     val craftState by viewModel.craftState.collectAsStateWithLifecycle()
     val reshapeState by viewModel.reshapeState.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
@@ -182,10 +240,10 @@ private fun AuthenticatedCadenceApp(user: FirebaseUser) {
         }
     }
 
-    LaunchedEffect(activePoem?.id, activePoem?.stanzas) {
+    LaunchedEffect(activePoem?.id, activePoem?.stanzas, preferredVoiceId) {
         val poem = activePoem
         if (poem != null) {
-            recitationPlayer.loadPoem(poem)
+            recitationPlayer.loadPoem(poem, preferredVoiceId)
         } else {
             recitationPlayer.stop()
         }
@@ -206,6 +264,14 @@ private fun AuthenticatedCadenceApp(user: FirebaseUser) {
             onPause = { recitationPlayer.pause() },
             onResume = { recitationPlayer.resume() },
             onStop = { recitationPlayer.stop() },
+            onSeekFraction = { frac -> recitationPlayer.seekToFraction(frac) },
+            onSelectVoice = { voice ->
+                recitationPlayer.selectVoice(voice)
+                scope.launch { preferences.setPreferredVoiceId(voice.id) }
+            },
+            onUseDeviceFallback = {
+                recitationPlayer.playDeviceFallbackNow()
+            },
             onPaceChange = { pace -> recitationPlayer.setPaceMultiplier(pace) },
             onToggleLike = { viewModel.toggleLike(poemToRead) },
             onSaveIfUnsaved = { viewModel.saveActivePoemIfUnsaved() },
@@ -262,22 +328,46 @@ private fun AuthenticatedCadenceApp(user: FirebaseUser) {
                                 )
                             },
                             actions = {
-                                IconButton(
-                                    onClick = { showAccountDialog = true },
-                                    modifier = Modifier.testTag("account_menu_button"),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.padding(end = 6.dp),
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primaryContainer),
-                                        contentAlignment = Alignment.Center,
+                                    TactileIconButton(
+                                        onClick = {
+                                            val nextMode = if (isDarkActive) ThemeMode.LIGHT else ThemeMode.DARK
+                                            scope.launch { preferences.setThemeMode(nextMode) }
+                                        },
+                                        modifier = Modifier.testTag("toggle_theme_button"),
                                     ) {
-                                        Text(
-                                            text = userInitial.toString(),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        Icon(
+                                            imageVector = if (isDarkActive) Icons.Rounded.LightMode
+                                            else Icons.Rounded.DarkMode,
+                                            contentDescription = stringResource(R.string.cd_toggle_theme),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(19.dp),
                                         )
+                                    }
+                                    TactileIconButton(
+                                        onClick = { showAccountDialog = true },
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                        modifier = Modifier.testTag("account_menu_button"),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = userInitial.toString(),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
                                     }
                                 }
                             },
@@ -316,7 +406,13 @@ private fun AuthenticatedCadenceApp(user: FirebaseUser) {
                     when (currentTab) {
                         CadenceTab.STUDIO -> StudioScreen(
                             form = studioForm,
+                            songSearchQuery = songSearchQuery,
+                            lyricsSearchState = lyricsSearchState,
                             craftState = craftState,
+                            onSongSearchQueryChange = viewModel::updateSongSearchQuery,
+                            onSearchSongsClick = viewModel::searchSongLyrics,
+                            onSelectSearchResult = viewModel::selectLyricsSearchResult,
+                            onDismissSearch = viewModel::dismissLyricsSearch,
                             onSongTitleChange = viewModel::updateSongTitle,
                             onArtistChange = viewModel::updateArtist,
                             onLyricsChange = viewModel::updateLyrics,
@@ -324,9 +420,7 @@ private fun AuthenticatedCadenceApp(user: FirebaseUser) {
                             onFormSelect = viewModel::updateSelectedForm,
                             onSampleSelect = viewModel::applySampleSong,
                             onClearForm = viewModel::clearStudioForm,
-                            onCraftClick = {
-                                viewModel.craftPoem(onPoemReady = {})
-                            },
+                            onCraftClick = { viewModel.craftPoem(onPoemReady = {}) },
                             onDismissError = viewModel::dismissCraftError,
                             contentPadding = innerPadding,
                         )
@@ -352,6 +446,10 @@ private fun AuthenticatedCadenceApp(user: FirebaseUser) {
         AccountDialog(
             user = user,
             poemCount = poemCount,
+            themeMode = themeMode,
+            onThemeModeChange = { mode ->
+                scope.launch { preferences.setThemeMode(mode) }
+            },
             onDismiss = { showAccountDialog = false },
             onSignOut = {
                 showAccountDialog = false

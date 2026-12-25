@@ -1,21 +1,33 @@
 package com.example.audio
 
 import android.content.Context
+import android.media.MediaPlayer
+import android.media.PlaybackParams
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.example.data.PoemRecord
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 
 private const val TAG = "RecitationPlayer"
 
 enum class RecitationStatus {
     IDLE,
+    SYNTHESIZING,
     PREPARING,
     PLAYING,
     PAUSED,
@@ -32,11 +44,17 @@ data class RecitationLine(
 
 data class RecitationState(
     val status: RecitationStatus = RecitationStatus.IDLE,
+    val selectedVoice: RecitationVoice = RecitationVoice.AOEDE,
     val activeLineIndex: Int = -1,
     val activeStanzaIndex: Int = -1,
     val paceMultiplier: Float = 1.0f,
+    val progressFraction: Float = 0f,
+    val positionMs: Int = 0,
+    val durationMs: Int = 0,
+    val isUsingAiAudio: Boolean = false,
     val lines: List<RecitationLine> = emptyList(),
     val statusMessage: String? = null,
+    val errorBanner: String? = null,
 )
 
 fun buildRecitationLines(stanzas: List<String>): List<RecitationLine> {
@@ -60,30 +78,40 @@ fun buildRecitationLines(stanzas: List<String>): List<RecitationLine> {
 }
 
 /**
- * Expressive on-device poetry reader built with Android TextToSpeech.
- * Uses natural poetic breath pauses (playSilentUtterance) and mood-calibrated pitch/rate.
+ * Dual-engine expressive poetry reader:
+ *  - Primary: Gemini AI expressive voice (gemini-3.1-flash-tts-preview via Firebase AI Logic, cached WAV + MediaPlayer)
+ *  - Optional fallback: Android on-device TextToSpeech with poetic breath pauses
  */
 class RecitationPlayer(context: Context) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val geminiTts = GeminiTtsService(appContext)
+
+    private var mediaPlayer: MediaPlayer? = null
+    private var activeWavFile: File? = null
+    private var progressTicker: Runnable? = null
+    private var synthJob: Job? = null
+    private var lineTimingWeights: List<Float> = emptyList()
+
+    // Fallback on-device TextToSpeech
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
+    private var pendingDeviceStartIndex: Int? = null
+    private var currentPositionIndex = 0
+    private var currentSessionId = 0L
     private var currentPoem: PoemRecord? = null
     private var queuedLines: List<RecitationLine> = emptyList()
-    private var pendingStartIndex: Int? = null
-    private var currentPositionIndex: Int = 0
-    private var currentSessionId: Long = 0L
+    private var preferredVoiceOverride: RecitationVoice? = null
 
     private val _state = MutableStateFlow(RecitationState())
     val state: StateFlow<RecitationState> = _state.asStateFlow()
 
-    private var fallbackTimerRunnable: Runnable? = null
-
     init {
-        initTts()
+        initDeviceTts()
     }
 
-    private fun initTts() {
+    private fun initDeviceTts() {
         try {
             tts = TextToSpeech(appContext) { status ->
                 mainHandler.post {
@@ -104,11 +132,15 @@ class RecitationPlayer(context: Context) {
                                     mainHandler.post {
                                         val line = queuedLines.getOrNull(parsed.lineIndex)
                                         currentPositionIndex = parsed.lineIndex
+                                        val frac = if (queuedLines.isNotEmpty()) {
+                                            (parsed.lineIndex + 1).toFloat() / queuedLines.size.toFloat()
+                                        } else 0f
                                         _state.value = _state.value.copy(
                                             status = RecitationStatus.PLAYING,
                                             activeLineIndex = parsed.lineIndex,
                                             activeStanzaIndex = line?.stanzaIndex ?: -1,
-                                            statusMessage = null,
+                                            progressFraction = frac,
+                                            isUsingAiAudio = false,
                                         )
                                     }
                                 }
@@ -119,55 +151,72 @@ class RecitationPlayer(context: Context) {
                                 if (parsed.sessionId != currentSessionId) return
                                 if (parsed.isLine && parsed.lineIndex >= queuedLines.lastIndex) {
                                     mainHandler.post {
-                                        if (parsed.sessionId == currentSessionId) {
-                                            stop()
-                                        }
+                                        if (parsed.sessionId == currentSessionId) stop()
                                     }
                                 }
                             }
 
                             @Deprecated("Deprecated in Java")
                             override fun onError(utteranceId: String?) {
-                                Log.w(TAG, "TTS utterance error: $utteranceId")
+                                Log.w(TAG, "Device TTS error: $utteranceId")
                             }
                         })
-
-                        val pending = pendingStartIndex
+                        val pending = pendingDeviceStartIndex
                         if (pending != null && currentPoem != null) {
-                            pendingStartIndex = null
-                            enqueueFrom(pending)
+                            pendingDeviceStartIndex = null
+                            playWithDeviceTts(pending)
                         }
                     } else {
                         isTtsReady = false
-                        Log.w(TAG, "TextToSpeech init returned status $status")
-                        _state.value = _state.value.copy(
-                            status = RecitationStatus.UNAVAILABLE,
-                            statusMessage = "Speech engine unavailable. Visual cadence guide will advance automatically.",
-                        )
                     }
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to initialize TextToSpeech", e)
+            Log.w(TAG, "Device TTS init failed", e)
             isTtsReady = false
-            _state.value = _state.value.copy(
-                status = RecitationStatus.UNAVAILABLE,
-                statusMessage = "Speech engine unavailable. Visual cadence guide will advance automatically.",
-            )
         }
     }
 
-    fun loadPoem(poem: PoemRecord) {
+    fun loadPoem(poem: PoemRecord, savedVoiceId: String? = null) {
         val lines = buildRecitationLines(poem.stanzas)
+        val recommended = savedVoiceId?.let { RecitationVoice.fromId(it) }
+            ?: preferredVoiceOverride
+            ?: RecitationVoice.recommendedForMood(poem.finalMood.ifBlank { poem.detectedMood })
+
         if (currentPoem?.id != poem.id || queuedLines.map { it.text } != lines.map { it.text }) {
             stop()
             currentPoem = poem
             queuedLines = lines
+            lineTimingWeights = computeLineWeights(lines)
+            activeWavFile = null
             _state.value = _state.value.copy(
                 lines = lines,
+                selectedVoice = recommended,
                 activeLineIndex = -1,
                 activeStanzaIndex = -1,
+                progressFraction = 0f,
+                positionMs = 0,
+                durationMs = 0,
+                isUsingAiAudio = false,
+                errorBanner = null,
+                statusMessage = null,
             )
+        }
+    }
+
+    fun selectVoice(voice: RecitationVoice) {
+        preferredVoiceOverride = voice
+        val wasPlaying = _state.value.status == RecitationStatus.PLAYING ||
+            _state.value.status == RecitationStatus.SYNTHESIZING
+        _state.value = _state.value.copy(
+            selectedVoice = voice,
+            errorBanner = null,
+            statusMessage = null,
+        )
+        if (wasPlaying) {
+            val poem = currentPoem ?: return
+            stop()
+            play(poem, 0)
         }
     }
 
@@ -175,32 +224,171 @@ class RecitationPlayer(context: Context) {
         loadPoem(poem)
         val lines = queuedLines
         if (lines.isEmpty()) return
-        val safeStart = startLineIndex.coerceIn(0, lines.lastIndex)
+        val voice = _state.value.selectedVoice
 
-        if (!isTtsReady) {
-            if (_state.value.status == RecitationStatus.UNAVAILABLE) {
-                startVisualTeleprompter(safeStart)
-            } else {
-                pendingStartIndex = safeStart
+        _state.value = _state.value.copy(errorBanner = null)
+
+        if (!voice.isAiVoice) {
+            playWithDeviceTts(startLineIndex.coerceIn(0, lines.lastIndex))
+            return
+        }
+
+        // If we already have synthesized audio cached in memory for this exact session & voice, seek directly!
+        val player = mediaPlayer
+        if (player != null && activeWavFile != null && _state.value.isUsingAiAudio) {
+            val targetMs = estimateMsForLine(startLineIndex, player.duration)
+            try {
+                player.seekTo(targetMs)
+                applyPlaybackSpeed(player, _state.value.paceMultiplier)
+                player.start()
+                startProgressTicker()
                 _state.value = _state.value.copy(
-                    status = RecitationStatus.PREPARING,
-                    activeLineIndex = safeStart,
-                    activeStanzaIndex = lines[safeStart].stanzaIndex,
+                    status = RecitationStatus.PLAYING,
+                    activeLineIndex = startLineIndex,
+                    activeStanzaIndex = lines.getOrNull(startLineIndex)?.stanzaIndex ?: -1,
                 )
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "Error reusing MediaPlayer", e)
+            }
+        }
+
+        // Synthesize human-like expressive voice via Gemini TTS
+        synthJob?.cancel()
+        releaseMediaPlayer()
+        currentSessionId++
+        _state.value = _state.value.copy(
+            status = RecitationStatus.SYNTHESIZING,
+            statusMessage = "Generating ${voice.displayName}'s expressive reading…",
+            activeLineIndex = startLineIndex,
+            activeStanzaIndex = lines.getOrNull(startLineIndex)?.stanzaIndex ?: -1,
+            isUsingAiAudio = true,
+        )
+
+        synthJob = scope.launch {
+            try {
+                val result = geminiTts.synthesizePoemAudio(poem, voice)
+                result.onSuccess { wavFile ->
+                    activeWavFile = wavFile
+                    startMediaPlayback(wavFile, startLineIndex)
+                }.onFailure { err ->
+                    Log.w(TAG, "Gemini AI voice failed", err)
+                    _state.value = _state.value.copy(
+                        status = RecitationStatus.IDLE,
+                        statusMessage = null,
+                        isUsingAiAudio = false,
+                        errorBanner = err.localizedMessage
+                            ?: "AI voice is temporarily busy. Try again or tap Device voice below.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            }
+        }
+    }
+
+    fun playDeviceFallbackNow() {
+        val poem = currentPoem ?: return
+        _state.value = _state.value.copy(
+            selectedVoice = RecitationVoice.DEVICE,
+            errorBanner = null,
+        )
+        play(poem, 0)
+    }
+
+    private fun startMediaPlayback(wavFile: File, startLineIndex: Int) {
+        releaseMediaPlayer()
+        try {
+            val mp = MediaPlayer().apply {
+                setDataSource(wavFile.absolutePath)
+                setOnPreparedListener { prepared ->
+                    val duration = prepared.duration.coerceAtLeast(1)
+                    val targetMs = estimateMsForLine(startLineIndex, duration)
+                    if (targetMs > 0) prepared.seekTo(targetMs)
+                    applyPlaybackSpeed(prepared, _state.value.paceMultiplier)
+                    prepared.start()
+                    _state.value = _state.value.copy(
+                        status = RecitationStatus.PLAYING,
+                        durationMs = duration,
+                        positionMs = targetMs,
+                        isUsingAiAudio = true,
+                        statusMessage = "Reading with ${_state.value.selectedVoice.displayName} (Gemini AI)",
+                        errorBanner = null,
+                    )
+                    startProgressTicker()
+                }
+                setOnCompletionListener {
+                    mainHandler.post {
+                        stopProgressTicker()
+                        _state.value = _state.value.copy(
+                            status = RecitationStatus.IDLE,
+                            activeLineIndex = -1,
+                            activeStanzaIndex = -1,
+                            progressFraction = 0f,
+                            positionMs = 0,
+                        )
+                    }
+                }
+                setOnErrorListener { _, what, extra ->
+                    Log.e(TAG, "MediaPlayer error what=$what extra=$extra")
+                    mainHandler.post {
+                        stop()
+                        _state.value = _state.value.copy(
+                            errorBanner = "Couldn't play audio clip. Try again or switch to Device voice.",
+                        )
+                    }
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = mp
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start MediaPlayer", e)
+            _state.value = _state.value.copy(
+                status = RecitationStatus.IDLE,
+                statusMessage = null,
+                errorBanner = "Playback failed. Try regenerating or switching voice.",
+            )
+        }
+    }
+
+    fun seekToFraction(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        val mp = mediaPlayer ?: return
+        if (!_state.value.isUsingAiAudio) return
+        val duration = mp.duration.coerceAtLeast(1)
+        val targetMs = (duration * clamped).toInt()
+        try {
+            mp.seekTo(targetMs)
+            val lineIdx = lineIndexForFraction(clamped)
+            _state.value = _state.value.copy(
+                progressFraction = clamped,
+                positionMs = targetMs,
+                activeLineIndex = lineIdx,
+                activeStanzaIndex = queuedLines.getOrNull(lineIdx)?.stanzaIndex ?: -1,
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    fun pause() {
+        stopProgressTicker()
+        synthJob?.cancel()
+        synthJob = null
+        val mp = mediaPlayer
+        if (mp != null && _state.value.isUsingAiAudio) {
+            try {
+                if (mp.isPlaying) mp.pause()
+                _state.value = _state.value.copy(status = RecitationStatus.PAUSED)
+            } catch (_: Exception) {
             }
             return
         }
 
-        enqueueFrom(safeStart)
-    }
-
-    fun pause() {
-        cancelVisualTeleprompter()
         currentSessionId++
         try {
             tts?.stop()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error stopping TTS on pause", e)
+        } catch (_: Exception) {
         }
         val active = _state.value.activeLineIndex
         if (active >= 0) {
@@ -212,67 +400,168 @@ class RecitationPlayer(context: Context) {
     }
 
     fun resume() {
+        val mp = mediaPlayer
+        if (mp != null && _state.value.isUsingAiAudio) {
+            try {
+                applyPlaybackSpeed(mp, _state.value.paceMultiplier)
+                mp.start()
+                startProgressTicker()
+                _state.value = _state.value.copy(status = RecitationStatus.PLAYING)
+                return
+            } catch (_: Exception) {
+            }
+        }
         val poem = currentPoem ?: return
         play(poem, currentPositionIndex.coerceAtLeast(0))
     }
 
     fun stop() {
-        cancelVisualTeleprompter()
-        pendingStartIndex = null
+        synthJob?.cancel()
+        synthJob = null
+        stopProgressTicker()
+        pendingDeviceStartIndex = null
         currentSessionId++
+        val mp = mediaPlayer
+        if (mp != null) {
+            try {
+                if (mp.isPlaying) mp.pause()
+                mp.seekTo(0)
+            } catch (_: Exception) {
+            }
+        }
         try {
             tts?.stop()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error stopping TTS", e)
+        } catch (_: Exception) {
         }
         currentPositionIndex = 0
         _state.value = _state.value.copy(
-            status = if (_state.value.status == RecitationStatus.UNAVAILABLE) {
-                RecitationStatus.UNAVAILABLE
-            } else {
-                RecitationStatus.IDLE
-            },
+            status = RecitationStatus.IDLE,
             activeLineIndex = -1,
             activeStanzaIndex = -1,
+            progressFraction = 0f,
+            positionMs = 0,
+            statusMessage = null,
         )
     }
 
     fun setPaceMultiplier(multiplier: Float) {
         val clamped = multiplier.coerceIn(0.75f, 1.25f)
-        val wasPlaying = _state.value.status == RecitationStatus.PLAYING
-        val resumeIndex = currentPositionIndex
         _state.value = _state.value.copy(paceMultiplier = clamped)
-        val poem = currentPoem
-        if (wasPlaying && poem != null) {
-            play(poem, resumeIndex)
+        val mp = mediaPlayer
+        if (mp != null && _state.value.isUsingAiAudio) {
+            applyPlaybackSpeed(mp, clamped)
+            return
+        }
+        val wasPlaying = _state.value.status == RecitationStatus.PLAYING
+        if (wasPlaying) {
+            playWithDeviceTts(currentPositionIndex)
         }
     }
 
-    private fun enqueueFrom(startIndex: Int) {
-        val engine = tts ?: return
-        val poem = currentPoem ?: return
-        cancelVisualTeleprompter()
-        val sessionId = ++currentSessionId
+    private fun applyPlaybackSpeed(mp: MediaPlayer, speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val params = mp.playbackParams ?: PlaybackParams()
+                params.speed = speed.coerceIn(0.75f, 1.25f)
+                mp.playbackParams = params
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to update playback speed", e)
+            }
+        }
+    }
 
-        val rate = (poem.suggestedRate.toFloat() * _state.value.paceMultiplier).coerceIn(0.55f, 1.35f)
-        val pitch = poem.suggestedPitch.toFloat().coerceIn(0.75f, 1.25f)
+    private fun startProgressTicker() {
+        stopProgressTicker()
+        val runnable = object : Runnable {
+            override fun run() {
+                val mp = mediaPlayer ?: return
+                try {
+                    if (mp.isPlaying) {
+                        val pos = mp.currentPosition
+                        val dur = mp.duration.coerceAtLeast(1)
+                        val frac = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                        val lineIdx = lineIndexForFraction(frac)
+                        _state.value = _state.value.copy(
+                            positionMs = pos,
+                            durationMs = dur,
+                            progressFraction = frac,
+                            activeLineIndex = lineIdx,
+                            activeStanzaIndex = queuedLines.getOrNull(lineIdx)?.stanzaIndex ?: -1,
+                        )
+                        mainHandler.postDelayed(this, 120L)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        progressTicker = runnable
+        mainHandler.post(runnable)
+    }
+
+    private fun stopProgressTicker() {
+        progressTicker?.let { mainHandler.removeCallbacks(it) }
+        progressTicker = null
+    }
+
+    private fun computeLineWeights(lines: List<RecitationLine>): List<Float> {
+        if (lines.isEmpty()) return emptyList()
+        val raw = lines.map { line ->
+            val words = line.text.split(Regex("\\s+")).size.coerceAtLeast(2)
+            words.toFloat() + if (line.isLastInStanza) 2.2f else 0.7f
+        }
+        val total = raw.sum().coerceAtLeast(1f)
+        var acc = 0f
+        return raw.map { w ->
+            acc += w / total
+            acc.coerceAtMost(1f)
+        }
+    }
+
+    private fun lineIndexForFraction(fraction: Float): Int {
+        if (lineTimingWeights.isEmpty()) return -1
+        val adjusted = (fraction * 1.04f - 0.04f).coerceIn(0f, 1f)
+        val idx = lineTimingWeights.indexOfFirst { adjusted <= it }
+        return if (idx >= 0) idx else queuedLines.lastIndex
+    }
+
+    private fun estimateMsForLine(lineIndex: Int, durationMs: Int): Int {
+        if (lineIndex <= 0 || lineTimingWeights.isEmpty()) return 0
+        val prevFraction = lineTimingWeights.getOrElse(lineIndex - 1) { 0f }
+        return (durationMs * prevFraction).toInt().coerceIn(0, durationMs)
+    }
+
+    private fun playWithDeviceTts(startIndex: Int) {
+        val poem = currentPoem ?: return
+        val engine = tts
+        if (!isTtsReady || engine == null) {
+            pendingDeviceStartIndex = startIndex
+            _state.value = _state.value.copy(
+                status = RecitationStatus.PREPARING,
+                isUsingAiAudio = false,
+                statusMessage = "Preparing offline device voice…",
+            )
+            return
+        }
+
+        val sessionId = ++currentSessionId
+        val rate = (poem.suggestedRate.toFloat() * _state.value.paceMultiplier).coerceIn(0.6f, 1.35f)
+        val pitch = poem.suggestedPitch.toFloat().coerceIn(0.8f, 1.2f)
         engine.setSpeechRate(rate)
         engine.setPitch(pitch)
-
         engine.stop()
 
         _state.value = _state.value.copy(
             status = RecitationStatus.PLAYING,
+            isUsingAiAudio = false,
+            statusMessage = "Reading with offline Device voice",
             activeLineIndex = startIndex,
             activeStanzaIndex = queuedLines.getOrNull(startIndex)?.stanzaIndex ?: -1,
-            statusMessage = null,
         )
 
         for (i in startIndex until queuedLines.size) {
             val line = queuedLines[i]
             val mode = if (i == startIndex) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             engine.speak(line.text, mode, null, "L_${sessionId}_$i")
-
             if (i < queuedLines.lastIndex) {
                 val pauseMs = computeBreathPauseMs(line, rate)
                 engine.playSilentUtterance(pauseMs, TextToSpeech.QUEUE_ADD, "P_${sessionId}_$i")
@@ -282,48 +571,14 @@ class RecitationPlayer(context: Context) {
 
     private fun computeBreathPauseMs(line: RecitationLine, effectiveRate: Float): Long {
         val base = when {
-            line.isLastInStanza -> 1150L
-            line.text.endsWith("...") || line.text.endsWith("…") -> 900L
-            line.text.endsWith(".") || line.text.endsWith("?") || line.text.endsWith("!") -> 680L
-            line.text.endsWith("—") || line.text.endsWith("–") || line.text.endsWith(";") || line.text.endsWith(":") -> 540L
-            line.text.endsWith(",") -> 380L
-            else -> 260L
+            line.isLastInStanza -> 1100L
+            line.text.endsWith("...") || line.text.endsWith("…") -> 880L
+            line.text.endsWith(".") || line.text.endsWith("?") || line.text.endsWith("!") -> 650L
+            line.text.endsWith("—") || line.text.endsWith(";") || line.text.endsWith(":") -> 520L
+            line.text.endsWith(",") -> 350L
+            else -> 240L
         }
-        return (base / effectiveRate.coerceIn(0.7f, 1.2f)).toLong().coerceIn(180L, 1700L)
-    }
-
-    /**
-     * Gentle visual cadence teleprompter fallback when a device has no TTS voice engine installed.
-     */
-    private fun startVisualTeleprompter(startIndex: Int) {
-        cancelVisualTeleprompter()
-        var index = startIndex
-        fun step() {
-            val line = queuedLines.getOrNull(index) ?: run {
-                stop()
-                return
-            }
-            currentPositionIndex = index
-            _state.value = _state.value.copy(
-                status = RecitationStatus.PLAYING,
-                activeLineIndex = index,
-                activeStanzaIndex = line.stanzaIndex,
-            )
-            val wordCount = line.text.split(Regex("\\s+")).size.coerceAtLeast(3)
-            val durationMs = ((wordCount * 420L) / _state.value.paceMultiplier)
-                .toLong()
-                .plus(if (line.isLastInStanza) 900L else 280L)
-            index++
-            val runnable = Runnable { step() }
-            fallbackTimerRunnable = runnable
-            mainHandler.postDelayed(runnable, durationMs)
-        }
-        step()
-    }
-
-    private fun cancelVisualTeleprompter() {
-        fallbackTimerRunnable?.let { mainHandler.removeCallbacks(it) }
-        fallbackTimerRunnable = null
+        return (base / effectiveRate.coerceIn(0.7f, 1.2f)).toLong().coerceIn(180L, 1650L)
     }
 
     private data class ParsedUtterance(val isLine: Boolean, val sessionId: Long, val lineIndex: Int)
@@ -338,15 +593,29 @@ class RecitationPlayer(context: Context) {
         return ParsedUtterance(isLine, sessionId, lineIndex)
     }
 
+    private fun releaseMediaPlayer() {
+        stopProgressTicker()
+        try {
+            mediaPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            mediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        mediaPlayer = null
+    }
+
     fun release() {
-        cancelVisualTeleprompter()
+        synthJob?.cancel()
+        releaseMediaPlayer()
         currentSessionId++
         try {
             tts?.stop()
             tts?.shutdown()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error releasing TTS", e)
+        } catch (_: Exception) {
         }
         tts = null
+        scope.cancel()
     }
 }

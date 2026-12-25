@@ -3,6 +3,9 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.GeneratedPoemDraft
+import com.example.data.LyricsSearchResult
+import com.example.data.LyricsSearchService
 import com.example.data.MOOD_MATCH_SONG
 import com.example.data.PoemAiService
 import com.example.data.PoemMood
@@ -37,6 +40,14 @@ sealed interface CraftUiState {
     data class Error(val message: String) : CraftUiState
 }
 
+sealed interface LyricsSearchUiState {
+    data object Idle : LyricsSearchUiState
+    data object Searching : LyricsSearchUiState
+    data class Results(val items: List<LyricsSearchResult>) : LyricsSearchUiState
+    data object Empty : LyricsSearchUiState
+    data class Error(val message: String) : LyricsSearchUiState
+}
+
 data class StudioFormState(
     val songTitle: String = "",
     val artist: String = "",
@@ -54,6 +65,7 @@ data class AnthologyFilterState(
 class CadenceViewModel(
     private val repository: PoemRepository,
     private val aiService: PoemAiService,
+    private val lyricsSearchService: LyricsSearchService,
     private val currentUserId: String,
 ) : ViewModel() {
 
@@ -76,6 +88,12 @@ class CadenceViewModel(
 
     private val _studioForm = MutableStateFlow(StudioFormState())
     val studioForm: StateFlow<StudioFormState> = _studioForm.asStateFlow()
+
+    private val _songSearchQuery = MutableStateFlow("")
+    val songSearchQuery: StateFlow<String> = _songSearchQuery.asStateFlow()
+
+    private val _lyricsSearchState = MutableStateFlow<LyricsSearchUiState>(LyricsSearchUiState.Idle)
+    val lyricsSearchState: StateFlow<LyricsSearchUiState> = _lyricsSearchState.asStateFlow()
 
     private val _craftState = MutableStateFlow<CraftUiState>(CraftUiState.Idle)
     val craftState: StateFlow<CraftUiState> = _craftState.asStateFlow()
@@ -118,6 +136,57 @@ class CadenceViewModel(
         _studioForm.value = _studioForm.value.copy(selectedForm = form)
     }
 
+    fun updateSongSearchQuery(value: String) {
+        _songSearchQuery.value = value
+        if (value.isBlank()) {
+            _lyricsSearchState.value = LyricsSearchUiState.Idle
+        }
+    }
+
+    fun searchSongLyrics() {
+        val query = _songSearchQuery.value.trim()
+        if (query.length < 2) {
+            _lyricsSearchState.value = LyricsSearchUiState.Error(
+                "Type at least 2 characters of a song title or artist."
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _lyricsSearchState.value = LyricsSearchUiState.Searching
+            val result = lyricsSearchService.searchSongs(
+                query = query,
+                artistHint = _studioForm.value.artist,
+            )
+            result.onSuccess { items ->
+                _lyricsSearchState.value = if (items.isEmpty()) {
+                    LyricsSearchUiState.Empty
+                } else {
+                    LyricsSearchUiState.Results(items)
+                }
+            }.onFailure { err ->
+                _lyricsSearchState.value = LyricsSearchUiState.Error(
+                    err.localizedMessage ?: "Couldn't reach lyrics search. Check your connection or paste manually."
+                )
+            }
+        }
+    }
+
+    fun selectLyricsSearchResult(item: LyricsSearchResult) {
+        _studioForm.value = _studioForm.value.copy(
+            songTitle = item.trackName.take(120),
+            artist = item.artistName.take(120),
+            lyrics = item.plainLyrics.take(12000),
+        )
+        _lyricsSearchState.value = LyricsSearchUiState.Idle
+        _craftState.value = CraftUiState.Idle
+        _toastMessage.value = "Loaded lyrics for \"${item.trackName}\""
+    }
+
+    fun dismissLyricsSearch() {
+        _lyricsSearchState.value = LyricsSearchUiState.Idle
+    }
+
     fun applySampleSong(sample: SampleSong) {
         _studioForm.value = _studioForm.value.copy(
             songTitle = sample.title,
@@ -126,11 +195,14 @@ class CadenceViewModel(
             selectedMood = PoemMood.MATCH_SONG,
             selectedForm = PoeticForm.AUTO,
         )
+        _lyricsSearchState.value = LyricsSearchUiState.Idle
         _craftState.value = CraftUiState.Idle
     }
 
     fun clearStudioForm() {
         _studioForm.value = StudioFormState()
+        _songSearchQuery.value = ""
+        _lyricsSearchState.value = LyricsSearchUiState.Idle
         _craftState.value = CraftUiState.Idle
     }
 
@@ -173,7 +245,7 @@ class CadenceViewModel(
         val trimmedLyrics = form.lyrics.trim()
         if (trimmedLyrics.length < 16) {
             _craftState.value = CraftUiState.Error(
-                "Please add at least a short verse of lyrics so Cadence can find the poem inside."
+                "Please search for a song or add at least a short verse of lyrics."
             )
             return
         }
@@ -211,7 +283,6 @@ class CadenceViewModel(
                     liked = false,
                 )
 
-                // Automatically save freshly crafted poems to the user's anthology so nothing is lost.
                 val saveResult = repository.saveNewPoem(
                     userId = currentUserId,
                     songTitle = safeTitle,
@@ -319,7 +390,7 @@ class CadenceViewModel(
         viewModelScope.launch {
             _isSaving.value = true
             try {
-                val draft = com.example.data.GeneratedPoemDraft(
+                val draft = GeneratedPoemDraft(
                     poemTitle = current.poemTitle,
                     detectedMood = current.detectedMood,
                     finalMood = current.finalMood,

@@ -25,8 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mood
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +57,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
+import com.example.ui.components.TactileButton
 import com.example.ui.theme.MidnightBackground
 import com.example.ui.theme.MutedVellum
 import com.example.ui.theme.VellumInk
@@ -108,7 +107,6 @@ fun AuthScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Atmospheric obsidian-to-candlelight gradient scrim for crisp literary contrast
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -131,7 +129,6 @@ fun AuthScreen(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top subtle editorial emblem row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -180,14 +177,13 @@ fun AuthScreen(
                         color = MutedVellum,
                     )
 
-                    // Subtle feature pillars row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         AuthPillar(Icons.Rounded.MenuBook, "Shape verse", Modifier.weight(1f))
                         AuthPillar(Icons.Rounded.Mood, "Choose mood", Modifier.weight(1f))
-                        AuthPillar(Icons.Rounded.GraphicEq, "Hear cadence", Modifier.weight(1f))
+                        AuthPillar(Icons.Rounded.GraphicEq, "AI voice", Modifier.weight(1f))
                     }
 
                     if (errorMessage != null) {
@@ -205,7 +201,7 @@ fun AuthScreen(
                         }
                     }
 
-                    Button(
+                    TactileButton(
                         onClick = {
                             errorMessage = null
                             isLoading = true
@@ -227,15 +223,12 @@ fun AuthScreen(
                             )
                         },
                         enabled = !isLoading,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = WarmGoldPrimary,
-                            contentColor = WarmGoldOnPrimary,
-                            disabledContainerColor = WarmGoldPrimary.copy(alpha = 0.6f),
-                        ),
-                        shape = RoundedCornerShape(16.dp),
+                        containerColor = WarmGoldPrimary,
+                        contentColor = WarmGoldOnPrimary,
+                        depth = 5.dp,
+                        contentPaddingVertical = 15.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
                             .testTag("google_sign_in_button"),
                     ) {
                         if (isLoading) {
@@ -274,7 +267,7 @@ private fun AuthPillar(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.08f))
+            .background(Color.White.copy(alpha = 0.10f))
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
