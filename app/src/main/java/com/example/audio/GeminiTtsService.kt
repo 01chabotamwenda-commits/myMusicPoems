@@ -26,37 +26,59 @@ private const val TAG = "GeminiTtsService"
 private const val TTS_MODEL_NAME = "gemini-3.1-flash-tts-preview"
 private const val TTS_TIMEOUT_MS = 45_000L
 
+enum class VoiceGender(val label: String) {
+    FEMALE("Female"),
+    MALE("Male"),
+    DEVICE("Phone"),
+}
+
 enum class RecitationVoice(
     val id: String,
     val displayName: String,
     val subtitle: String,
+    val gender: VoiceGender,
     val isAiVoice: Boolean = true,
 ) {
-    AOEDE("Aoede", "Aoede", "Warm & lyrical"),
-    ENCELADUS("Enceladus", "Enceladus", "Breathy & intimate"),
-    KORE("Kore", "Kore", "Clear & poised"),
-    CHARON("Charon", "Charon", "Deep & resonant"),
-    PUCK("Puck", "Puck", "Bright & lively"),
-    DEVICE("device", "Device", "Offline fallback", isAiVoice = false);
+    // Female AI voices
+    AOEDE("Aoede", "Warm", "Female · Warm", VoiceGender.FEMALE),
+    KORE("Kore", "Clear", "Female · Clear", VoiceGender.FEMALE),
+
+    // Male AI voices
+    CHARON("Charon", "Deep", "Male · Deep", VoiceGender.MALE),
+    PUCK("Puck", "Lively", "Male · Lively", VoiceGender.MALE),
+    ENCELADUS("Enceladus", "Soft", "Male · Soft", VoiceGender.MALE),
+
+    // Offline Android fallback
+    DEVICE("device", "Phone", "Offline phone voice", VoiceGender.DEVICE, isAiVoice = false);
 
     companion object {
         fun fromId(id: String?): RecitationVoice? =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) }
 
+        fun voicesFor(gender: VoiceGender): List<RecitationVoice> =
+            entries.filter { it.gender == gender }
+
+        fun defaultForGender(gender: VoiceGender): RecitationVoice = when (gender) {
+            VoiceGender.FEMALE -> AOEDE
+            VoiceGender.MALE -> CHARON
+            VoiceGender.DEVICE -> DEVICE
+        }
+
         fun recommendedForMood(moodName: String): RecitationVoice =
             when (PoemMood.fromNameOrDefault(moodName)) {
                 PoemMood.ROMANTIC, PoemMood.NOSTALGIC -> AOEDE
-                PoemMood.MELANCHOLIC, PoemMood.SERENE -> ENCELADUS
                 PoemMood.DEFIANT -> CHARON
                 PoemMood.JOYFUL, PoemMood.HOPEFUL -> PUCK
+                PoemMood.MELANCHOLIC, PoemMood.SERENE -> ENCELADUS
+                PoemMood.DEVOTIONAL -> AOEDE
                 PoemMood.BITTERSWEET, PoemMood.MATCH_SONG -> KORE
             }
     }
 }
 
 /**
- * Generates expressive, human-sounding poetry recitation audio using Firebase AI Logic
- * (gemini-3.1-flash-tts-preview — free tier, no billing required) and caches WAV files locally.
+ * Generates natural-sounding poetry audio using Firebase AI Logic
+ * (gemini-3.1-flash-tts-preview — free tier) with local WAV caching.
  */
 class GeminiTtsService(context: Context) {
     private val cacheDir: File = File(context.applicationContext.cacheDir, "recitations").apply {
@@ -69,7 +91,7 @@ class GeminiTtsService(context: Context) {
         voice: RecitationVoice,
     ): Result<File> = withContext(Dispatchers.IO) {
         if (!voice.isAiVoice) {
-            return@withContext Result.failure(IllegalArgumentException("Device voice selected"))
+            return@withContext Result.failure(IllegalArgumentException("Phone voice selected"))
         }
 
         val cacheFile = buildCacheFile(poem, voice)
@@ -77,39 +99,71 @@ class GeminiTtsService(context: Context) {
             return@withContext Result.success(cacheFile)
         }
 
-        try {
-            val model = Firebase.ai.generativeModel(
-                modelName = TTS_MODEL_NAME,
-                generationConfig = generationConfig {
-                    responseModalities = listOf(ResponseModality.AUDIO)
-                    speechConfig = SpeechConfig(voice = Voice(voice.id))
-                },
-            )
-
-            val script = buildExpressiveScript(poem)
-
-            val audioBytesAndMime = withTimeout(TTS_TIMEOUT_MS) {
-                val response = model.generateContent(script)
-                extractAudioPayload(response)
+        val attempts = buildList {
+            // Attempt 1: simple, clean tone cue + poem lines (no bracketed stage directions)
+            add(voice to buildCleanScript(poem, includeToneCue = true))
+            // Attempt 2: plain poem text only (avoids false-positive safety blocks from tone cues)
+            add(voice to buildCleanScript(poem, includeToneCue = false))
+            // Attempt 3: alternate voice of same gender with plain text if the first voice still blocked
+            val fallbackVoice = if (voice.gender == VoiceGender.FEMALE) {
+                if (voice == RecitationVoice.KORE) RecitationVoice.AOEDE else RecitationVoice.KORE
+            } else {
+                if (voice == RecitationVoice.CHARON) RecitationVoice.PUCK else RecitationVoice.CHARON
             }
-
-            if (audioBytesAndMime == null || audioBytesAndMime.first.isEmpty()) {
-                return@withContext Result.failure(
-                    IllegalStateException("AI voice returned no audio. Try again or switch to Device voice.")
-                )
-            }
-
-            val (rawBytes, mimeType) = audioBytesAndMime
-            val wavBytes = ensureWavContainer(rawBytes, mimeType)
-            cacheFile.writeBytes(wavBytes)
-            pruneOldCacheFiles()
-            Result.success(cacheFile)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Gemini TTS synthesis failed for voice=${voice.id}", e)
-            Result.failure(e)
+            add(fallbackVoice to buildCleanScript(poem, includeToneCue = false))
         }
+
+        var lastError: Exception? = null
+        for ((attemptVoice, script) in attempts) {
+            try {
+                val model = Firebase.ai.generativeModel(
+                    modelName = TTS_MODEL_NAME,
+                    generationConfig = generationConfig {
+                        responseModalities = listOf(ResponseModality.AUDIO)
+                        speechConfig = SpeechConfig(voice = Voice(attemptVoice.id))
+                    },
+                )
+
+                val audioBytesAndMime = withTimeout(TTS_TIMEOUT_MS) {
+                    val response = model.generateContent(script)
+                    extractAudioPayload(response)
+                }
+
+                if (audioBytesAndMime != null && audioBytesAndMime.first.isNotEmpty()) {
+                    val (rawBytes, mimeType) = audioBytesAndMime
+                    val wavBytes = ensureWavContainer(rawBytes, mimeType)
+                    cacheFile.writeBytes(wavBytes)
+                    pruneOldCacheFiles()
+                    return@withContext Result.success(cacheFile)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                val msg = e.message.orEmpty()
+                Log.w(TAG, "TTS attempt failed (voice=${attemptVoice.id}): $msg")
+                // Only retry on safety/stop/empty responses; fail immediately on App Check / auth / quota errors
+                val isRetryableContentIssue = msg.contains("SAFETY", ignoreCase = true) ||
+                    msg.contains("OTHER", ignoreCase = true) ||
+                    msg.contains("empty", ignoreCase = true) ||
+                    msg.contains("no audio", ignoreCase = true) ||
+                    msg.contains("stopped", ignoreCase = true)
+                if (!isRetryableContentIssue) break
+            }
+        }
+
+        val friendlyMessage = when {
+            lastError?.message?.contains("SAFETY", ignoreCase = true) == true ->
+                "The AI voice couldn't read these lines. Tap Use phone voice to listen right now."
+            lastError?.message?.contains("App Check", ignoreCase = true) == true ->
+                "Verification failed. Please update the app or tap Use phone voice."
+            lastError?.message?.contains("quota", ignoreCase = true) == true ||
+                lastError?.message?.contains("429") == true ->
+                "Free AI voice limit reached for now. Tap Use phone voice to listen offline."
+            else ->
+                "Couldn't load the AI voice right now. Try again or tap Use phone voice."
+        }
+        Result.failure(IllegalStateException(friendlyMessage, lastError))
     }
 
     private fun extractAudioPayload(
@@ -135,33 +189,39 @@ class GeminiTtsService(context: Context) {
         return if (foundAny) out.toByteArray() to detectedMime else null
     }
 
-    private fun buildExpressiveScript(poem: PoemRecord): String {
-        val mood = poem.finalMood.ifBlank { poem.detectedMood }.ifBlank { "warm" }
-        val direction = poem.recitationNotes.ifBlank {
-            "Read aloud as an intimate spoken-word poem with natural breathing, warmth, and unhurried pauses between stanzas."
-        }
-        return buildString {
-            appendLine("Read ONLY the poem title and stanzas below aloud. Do NOT read stage directions, headers, or instructions.")
-            appendLine("Performance style: $mood. $direction")
-            appendLine("Pause naturally after punctuation and leave a gentle, reflective breath between stanzas.")
-            appendLine()
-            appendLine(poem.poemTitle)
-            appendLine()
+    private fun buildCleanScript(poem: PoemRecord, includeToneCue: Boolean): String {
+        val poemText = buildString {
+            if (poem.poemTitle.isNotBlank()) {
+                appendLine(poem.poemTitle.trim())
+                appendLine()
+            }
             poem.stanzas.forEachIndexed { idx, stanza ->
-                val cue = poem.pauseMarks.getOrNull(idx)
-                if (!cue.isNullOrBlank()) {
-                    appendLine("[$cue]")
-                }
-                appendLine(stanza)
+                appendLine(stanza.trim())
                 if (idx < poem.stanzas.lastIndex) {
                     appendLine()
                 }
             }
         }.trim()
+
+        if (!includeToneCue) return poemText
+
+        val tone = when (PoemMood.fromNameOrDefault(poem.finalMood.ifBlank { poem.detectedMood })) {
+            PoemMood.MELANCHOLIC -> "gentle and reflective"
+            PoemMood.ROMANTIC -> "warm and soft"
+            PoemMood.HOPEFUL -> "warm and uplifting"
+            PoemMood.NOSTALGIC -> "warm and calm"
+            PoemMood.SERENE -> "calm and peaceful"
+            PoemMood.DEFIANT -> "clear and steady"
+            PoemMood.BITTERSWEET -> "gentle and warm"
+            PoemMood.JOYFUL -> "bright and cheerful"
+            PoemMood.DEVOTIONAL -> "reverent, warm, and grateful"
+            PoemMood.MATCH_SONG -> "warm and natural"
+        }
+
+        return "Please read this poem aloud in a $tone voice, pausing briefly between paragraphs:\n\n$poemText"
     }
 
     private fun ensureWavContainer(audioBytes: ByteArray, mimeType: String): ByteArray {
-        // Already RIFF/WAVE?
         if (audioBytes.size >= 12 &&
             audioBytes[0] == 'R'.code.toByte() &&
             audioBytes[1] == 'I'.code.toByte() &&
@@ -171,7 +231,6 @@ class GeminiTtsService(context: Context) {
             return audioBytes
         }
 
-        // Parse sample rate from mimeType like "audio/L16;codec=pcm;rate=24000"
         val rateMatch = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE).find(mimeType)
         val sampleRate = rateMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24000
         val channels = 1
@@ -186,8 +245,8 @@ class GeminiTtsService(context: Context) {
             putInt(chunkSize)
             put('W'.code.toByte()); put('A'.code.toByte()); put('V'.code.toByte()); put('E'.code.toByte())
             put('f'.code.toByte()); put('m'.code.toByte()); put('t'.code.toByte()); put(' '.code.toByte())
-            putInt(16) // PCM subchunk size
-            putShort(1.toShort()) // PCM format
+            putInt(16)
+            putShort(1.toShort())
             putShort(channels.toShort())
             putInt(sampleRate)
             putInt(byteRate)
@@ -201,7 +260,7 @@ class GeminiTtsService(context: Context) {
     }
 
     private fun buildCacheFile(poem: PoemRecord, voice: RecitationVoice): File {
-        val rawKey = "${TTS_MODEL_NAME}|${voice.id}|${poem.poemTitle}|${poem.poemBody}|${poem.finalMood}"
+        val rawKey = "${TTS_MODEL_NAME}_v2|${voice.id}|${poem.poemTitle}|${poem.poemBody}|${poem.finalMood}"
         val digest = MessageDigest.getInstance("SHA-256").digest(rawKey.toByteArray())
         val hex = digest.joinToString("") { "%02x".format(it) }.take(20)
         return File(cacheDir, "poem_$hex.wav")

@@ -28,10 +28,10 @@ fun MoodPill(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(5.dp))
             .background(accentColor.copy(alpha = 0.14f))
-            .border(0.75.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(50))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .border(0.75.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(5.dp))
+            .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

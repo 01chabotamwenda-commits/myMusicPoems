@@ -47,6 +47,7 @@ service cloud.firestore {
              data.suggestedRate is number && data.suggestedRate >= 0.6 && data.suggestedRate <= 1.3 &&
              data.suggestedPitch is number && data.suggestedPitch >= 0.7 && data.suggestedPitch <= 1.3 &&
              data.liked is bool &&
+             (!('bookmarked' in data) || data.bookmarked is bool) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -70,7 +71,7 @@ service cloud.firestore {
                          'userId', 'songTitle', 'artist', 'originalLyrics', 'poemTitle',
                          'detectedMood', 'selectedMood', 'finalMood', 'poeticForm',
                          'poemBody', 'stanzas', 'repetitionNote', 'recitationNotes',
-                         'pauseMarks', 'suggestedRate', 'suggestedPitch', 'liked',
+                         'pauseMarks', 'suggestedRate', 'suggestedPitch', 'liked', 'bookmarked',
                          'createdAt', 'updatedAt'
                        ]) &&
                        isValidPoem(incoming());
@@ -82,13 +83,15 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         // Action: Toggle Favorite
+                         // Action: Toggle Favorite or Bookmark Save
                          incoming().diff(existing()).affectedKeys().hasOnly(['liked', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['bookmarked', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['liked', 'bookmarked', 'updatedAt']) ||
                          // Action: Re-shape or Edit Poem Metadata/Content
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'poemTitle', 'selectedMood', 'finalMood', 'poeticForm',
                            'poemBody', 'stanzas', 'repetitionNote', 'recitationNotes',
-                           'pauseMarks', 'suggestedRate', 'suggestedPitch', 'liked',
+                           'pauseMarks', 'suggestedRate', 'suggestedPitch', 'liked', 'bookmarked',
                            'updatedAt'
                          ])
                        );

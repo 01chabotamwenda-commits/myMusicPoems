@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -20,8 +21,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
@@ -35,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -43,53 +45,61 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Computes a warm, realistic darker bevel lip color from any face color.
+ * Computes a soft, warm shadow lip color from any face color.
  */
-fun bevelShadowOf(faceColor: Color, factor: Float = 0.32f): Color =
-    lerp(faceColor, Color(0xFF1A1008), factor)
+fun bevelShadowOf(faceColor: Color, factor: Float = 0.28f): Color =
+    lerp(faceColor, Color(0xFF140D07), factor)
 
 /**
- * Tactile 3D push-button with a physical beveled bottom lip, subtle top specular sheen,
- * spring depression animation, and haptic feedback.
+ * Refined, compact push-button matching modern iOS/Material proportions.
+ * Keeps the shadow lip locked to the exact cap width so it never protrudes.
  */
 @Composable
 fun TactileButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    fullWidth: Boolean = false,
     containerColor: Color = MaterialTheme.colorScheme.primary,
     contentColor: Color = MaterialTheme.colorScheme.onPrimary,
-    shadowColor: Color = bevelShadowOf(containerColor, 0.38f),
-    shape: Shape = RoundedCornerShape(18.dp),
-    depth: Dp = 5.dp,
-    contentPaddingHorizontal: Dp = 20.dp,
-    contentPaddingVertical: Dp = 12.dp,
+    shadowColor: Color = bevelShadowOf(containerColor, 0.30f),
+    shape: Shape = RoundedCornerShape(10.dp),
+    depth: Dp = 2.dp,
+    contentPaddingHorizontal: Dp = 16.dp,
+    contentPaddingVertical: Dp = 10.dp,
     content: @Composable RowScope.() -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
 
-    val effectiveContainer = if (enabled) containerColor else containerColor.copy(alpha = 0.45f)
-    val effectiveShadow = if (enabled) shadowColor else shadowColor.copy(alpha = 0.35f)
-    val topHighlight = lerp(effectiveContainer, Color.White, if (enabled) 0.16f else 0.04f)
+    val effectiveContainer = if (enabled) containerColor else containerColor.copy(alpha = 0.42f)
+    val effectiveShadow = if (enabled) shadowColor else shadowColor.copy(alpha = 0.22f)
+    val topHighlight = lerp(effectiveContainer, Color.White, if (enabled) 0.08f else 0.02f)
 
+    val effectiveDepth = depth.coerceAtMost(2.5.dp)
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.985f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "btn_scale",
+    )
     val faceOffsetY by animateDpAsState(
-        targetValue = when {
-            !enabled -> depth - 2.dp
-            isPressed -> depth - 1.dp
-            else -> 0.dp
-        },
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessHigh,
-        ),
-        label = "tactile_button_offset",
+        targetValue = if (isPressed && enabled) effectiveDepth else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "btn_offset",
     )
 
+    val effectiveContent = if (enabled) contentColor else contentColor.copy(alpha = 0.72f)
+    // propagateMinConstraints ensures the shadow and cap share identical width
+    // even when callers pass Modifier.widthIn(min = ...).
     Box(
         modifier = modifier
-            .padding(bottom = depth)
+            .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
+            .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -99,22 +109,22 @@ fun TactileButton(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
                 },
-            ),
+            )
+            .padding(bottom = effectiveDepth),
+        propagateMinConstraints = true,
     ) {
-        // Raised 3D bottom lip / base
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .offset(y = depth)
+                .offset(y = effectiveDepth)
                 .clip(shape)
                 .background(effectiveShadow)
         )
 
-        // Tactile movable button cap
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
+                .heightIn(min = 46.dp)
                 .offset(y = faceOffsetY)
                 .clip(shape)
                 .background(
@@ -124,13 +134,13 @@ fun TactileButton(
                     )
                 )
                 .border(
-                    BorderStroke(1.dp, Color.White.copy(alpha = if (enabled) 0.28f else 0.08f)),
+                    BorderStroke(0.5.dp, Color.White.copy(alpha = if (enabled) 0.16f else 0.04f)),
                     shape = shape,
                 )
                 .padding(horizontal = contentPaddingHorizontal, vertical = contentPaddingVertical),
             contentAlignment = Alignment.Center,
         ) {
-            CompositionLocalProvider(LocalContentColor provides contentColor) {
+            CompositionLocalProvider(LocalContentColor provides effectiveContent) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
@@ -142,7 +152,7 @@ fun TactileButton(
 }
 
 /**
- * Tactile 3D raised pill button/chip for moods, forms, and quick actions.
+ * Compact, minimalist pill chip with subtle hairline border and smooth tonal selection.
  */
 @Composable
 fun TactileChip(
@@ -154,64 +164,59 @@ fun TactileChip(
     unselectedColor: Color = MaterialTheme.colorScheme.surface,
     unselectedContentColor: Color = MaterialTheme.colorScheme.onSurface,
     accentLipColor: Color = MaterialTheme.colorScheme.primary,
+    contentPaddingHorizontal: Dp = 12.dp,
+    contentPaddingVertical: Dp = 6.dp,
+    minHeight: Dp = 36.dp,
     content: @Composable RowScope.() -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
-    val shape = RoundedCornerShape(14.dp)
-    val depth = 3.dp
+    val shape = RoundedCornerShape(8.dp)
 
     val faceColor by animateColorAsState(
         targetValue = if (selected) selectedColor else unselectedColor,
         label = "chip_face",
     )
-    val lipColor by animateColorAsState(
-        targetValue = if (selected) bevelShadowOf(accentLipColor, 0.22f)
-        else MaterialTheme.colorScheme.outlineVariant,
-        label = "chip_lip",
-    )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) accentLipColor.copy(alpha = 0.65f)
-        else MaterialTheme.colorScheme.outlineVariant,
+        targetValue = if (selected) accentLipColor.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f),
         label = "chip_border",
     )
-    val offsetY by animateDpAsState(
-        targetValue = if (isPressed) 2.5.dp else 0.dp,
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.96f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessHigh),
-        label = "chip_offset",
+        label = "chip_scale",
     )
 
     Box(
         modifier = modifier
-            .padding(bottom = depth)
+            .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = ripple(bounded = true),
                 role = Role.Tab,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
                 },
             ),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .offset(y = depth)
-                .clip(shape)
-                .background(lipColor)
-        )
         Row(
             modifier = Modifier
-                .heightIn(min = 44.dp)
-                .offset(y = offsetY)
+                .heightIn(min = minHeight)
                 .clip(shape)
                 .background(faceColor)
-                .border(1.dp, borderColor, shape)
-                .padding(horizontal = 14.dp, vertical = 9.dp),
+                .border(0.75.dp, borderColor, shape)
+                .padding(horizontal = contentPaddingHorizontal, vertical = contentPaddingVertical),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             CompositionLocalProvider(
                 LocalContentColor provides if (selected) selectedContentColor else unselectedContentColor
@@ -223,7 +228,7 @@ fun TactileChip(
 }
 
 /**
- * Tactile circular raised icon button preserving a 48.dp minimum touch target.
+ * Minimalist icon button preserving a 48.dp touch target with a compact 36.dp visual.
  */
 @Composable
 fun TactileIconButton(
@@ -232,18 +237,19 @@ fun TactileIconButton(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     shadowColor: Color = MaterialTheme.colorScheme.outlineVariant,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f),
+    shape: Shape = RoundedCornerShape(9.dp),
+    visualSize: Dp = 36.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
-    val depth = 3.dp
 
-    val offsetY by animateDpAsState(
-        targetValue = if (isPressed) 2.5.dp else 0.dp,
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.93f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessHigh),
-        label = "icon_btn_offset",
+        label = "icon_btn_scale",
     )
 
     Box(
@@ -251,7 +257,7 @@ fun TactileIconButton(
             .size(48.dp)
             .clickable(
                 interactionSource = interactionSource,
-                indication = ripple(bounded = false, radius = 24.dp),
+                indication = ripple(bounded = false, radius = 22.dp),
                 role = Role.Button,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -262,18 +268,14 @@ fun TactileIconButton(
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .offset(y = depth)
-                .clip(CircleShape)
-                .background(shadowColor)
-        )
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .offset(y = offsetY)
-                .clip(CircleShape)
+                .size(visualSize)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(shape)
                 .background(containerColor)
-                .border(1.dp, borderColor, CircleShape),
+                .border(0.75.dp, borderColor, shape),
             contentAlignment = Alignment.Center,
         ) {
             CompositionLocalProvider(LocalContentColor provides contentColor) {
@@ -284,16 +286,16 @@ fun TactileIconButton(
 }
 
 /**
- * Softly raised 3D editorial card with subtle bottom edge lip.
+ * Clean, flat-refined editorial card with a hairline border and subtle tonal separation.
  */
 @Composable
 fun TactileCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = RoundedCornerShape(12.dp),
     containerColor: Color = MaterialTheme.colorScheme.surface,
     shadowColor: Color = MaterialTheme.colorScheme.outlineVariant,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
-    depth: Dp = 4.dp,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
+    depth: Dp = 1.5.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -301,20 +303,26 @@ fun TactileCard(
     val isPressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
 
-    val offsetY by animateDpAsState(
-        targetValue = if (onClick != null && isPressed) depth - 1.dp else 0.dp,
+    val scale by animateFloatAsState(
+        targetValue = if (onClick != null && isPressed) 0.99f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessHigh),
-        label = "card_offset",
+        label = "card_scale",
     )
 
     Box(
         modifier = modifier
-            .padding(bottom = depth)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(containerColor)
+            .border(0.75.dp, borderColor, shape)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
                         interactionSource = interactionSource,
-                        indication = null,
+                        indication = ripple(bounded = true),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onClick()
@@ -322,22 +330,6 @@ fun TactileCard(
                     )
                 } else Modifier
             ),
-    ) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .offset(y = depth)
-                .clip(shape)
-                .background(shadowColor.copy(alpha = 0.72f))
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset(y = offsetY)
-                .clip(shape)
-                .background(containerColor)
-                .border(1.dp, borderColor, shape),
-            content = content,
-        )
-    }
+        content = content,
+    )
 }

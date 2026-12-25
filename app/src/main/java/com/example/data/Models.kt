@@ -4,6 +4,7 @@ import androidx.annotation.Keep
 import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.MoodBittersweet
 import com.example.ui.theme.MoodDefiant
+import com.example.ui.theme.MoodDevotional
 import com.example.ui.theme.MoodHopeful
 import com.example.ui.theme.MoodJoyful
 import com.example.ui.theme.MoodMelancholic
@@ -26,56 +27,62 @@ enum class PoemMood(
     MATCH_SONG(
         id = MOOD_MATCH_SONG,
         label = "Match song",
-        guidance = "Let the lyrics reveal their natural emotional pulse.",
+        guidance = "Keeps the song's natural feeling.",
         color = MoodNostalgic,
     ),
     MELANCHOLIC(
         id = "Melancholic",
-        label = "Melancholic",
-        guidance = "Tender, reflective, unhurried, aching with quiet honesty.",
+        label = "Sad",
+        guidance = "Quiet, gentle, and heartfelt.",
         color = MoodMelancholic,
     ),
     ROMANTIC(
         id = "Romantic",
         label = "Romantic",
-        guidance = "Intimate, warm, glowing with longing and closeness.",
+        guidance = "Warm, close, and loving.",
         color = MoodRomantic,
     ),
     HOPEFUL(
         id = "Hopeful",
         label = "Hopeful",
-        guidance = "Lifted, luminous, moving gently from shadow toward dawn.",
+        guidance = "Brighter lines that look ahead.",
         color = MoodHopeful,
     ),
     NOSTALGIC(
         id = "Nostalgic",
         label = "Nostalgic",
-        guidance = "Golden-edged memory, wistful imagery, lingering warmth.",
+        guidance = "Warm memories of the past.",
         color = MoodNostalgic,
     ),
     SERENE(
         id = "Serene",
-        label = "Serene",
-        guidance = "Spacious, still, breathable lines like water at dusk.",
+        label = "Calm",
+        guidance = "Soft, peaceful, and relaxed.",
         color = MoodSerene,
     ),
     DEFIANT(
         id = "Defiant",
-        label = "Defiant",
-        guidance = "Resonant, grounded, sharp rhythm and steady resolve.",
+        label = "Strong",
+        guidance = "Bold, confident, and steady.",
         color = MoodDefiant,
     ),
     BITTERSWEET(
         id = "Bittersweet",
         label = "Bittersweet",
-        guidance = "Both smile and sigh woven into delicate contrast.",
+        guidance = "A mix of happy and sad feelings.",
         color = MoodBittersweet,
     ),
     JOYFUL(
         id = "Joyful",
-        label = "Joyful",
-        guidance = "Buoyant, bright, alive with open cadence and warmth.",
+        label = "Happy",
+        guidance = "Light, warm, and upbeat.",
         color = MoodJoyful,
+    ),
+    DEVOTIONAL(
+        id = "Devotional",
+        label = "Prayerful",
+        guidance = "Reverent, grateful, and faithful.",
+        color = MoodDevotional,
     );
 
     companion object {
@@ -91,11 +98,11 @@ enum class PoemMood(
 }
 
 enum class PoeticForm(val label: String, val hint: String) {
-    AUTO("Auto", "Best fit for the song’s natural rhythm"),
-    LYRIC_STANZAS("Lyric Stanzas", "Balanced musical quatrains or tercets"),
-    FREE_VERSE("Free Verse", "Fluid modern line breaks & breath pauses"),
-    REFRAIN_ECHO("Refrain & Echo", "Turns the chorus into a haunting single refrain"),
-    ELEGY("Minimalist", "Spare, distilled imagery with room to breathe"),
+    AUTO("Auto", "Best fit for the song"),
+    LYRIC_STANZAS("Classic", "Neat, even poem blocks"),
+    FREE_VERSE("Free Style", "Natural flowing lines"),
+    REFRAIN_ECHO("Chorus Repeat", "Keeps the main hook as a soft echo"),
+    ELEGY("Short & Simple", "Fewer lines, straight to the heart"),
 }
 
 @Keep
@@ -119,6 +126,7 @@ data class PoemRecord(
     val suggestedRate: Double = 0.90,
     val suggestedPitch: Double = 0.98,
     val liked: Boolean = false,
+    val bookmarked: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -223,6 +231,27 @@ val SampleSongs: List<SampleSong> = listOf(
             Like footprints fading in the lane
             I fold the evening into gray
             And learn to spell your name in rain
+        """.trimIndent(),
+    ),
+    SampleSong(
+        title = "Morning Grace",
+        artist = "Original Demo Verse",
+        moodHint = "Devotional",
+        lyrics = """
+            Before the sun has climbed the hill
+            Your mercy waits outside my door
+            When every plan I made fell still
+            You held me closer than before
+
+            Lord You are faithful, Lord You are good
+            Through every valley, through the night
+            Lord You are faithful, Lord You are good
+            You turn my shadows into light
+
+            No storm can steal the peace You give
+            No quiet tear goes unseen here
+            With open hands I rise to live
+            And thank You for another year
         """.trimIndent(),
     ),
 )

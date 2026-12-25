@@ -10,10 +10,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
@@ -70,7 +71,7 @@ fun AccountDialog(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = user.displayName?.ifBlank { "Poet" } ?: "Poet",
+                        text = user.displayName?.ifBlank { "Account" } ?: "Account",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -99,20 +100,20 @@ fun AccountDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = if (poemCount == 1) "1 poem saved in your anthology"
-                        else "$poemCount poems saved in your anthology",
+                        text = if (poemCount == 1) "1 poem in anthology"
+                        else "$poemCount poems in anthology",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
 
-                // Tactile Light / Dark / System Theme Picker
+                // Compact Light / Dark / System Theme Picker
                 Text(
                     text = "Appearance",
                     style = MaterialTheme.typography.labelLarge,
@@ -121,7 +122,7 @@ fun AccountDialog(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     ThemeMode.entries.forEach { mode ->
                         val icon = when (mode) {
@@ -132,20 +133,29 @@ fun AccountDialog(
                         TactileChip(
                             selected = themeMode == mode,
                             onClick = { onThemeModeChange(mode) },
+                            contentPaddingHorizontal = 6.dp,
+                            contentPaddingVertical = 6.dp,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("theme_mode_${mode.name.lowercase()}"),
                         ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -169,10 +179,9 @@ fun AccountDialog(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Logout,
                     contentDescription = null,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .padding(end = 4.dp),
+                    modifier = Modifier.size(17.dp),
                 )
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(stringResource(R.string.sign_out))
             }
         },
@@ -181,7 +190,7 @@ fun AccountDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("account_close_button"),
             ) {
-                Text(stringResource(R.string.cancel))
+                Text("Close")
             }
         },
     )

@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
@@ -142,7 +143,7 @@ fun AuthScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp)),
+                        .clip(RoundedCornerShape(6.dp)),
                 )
                 Text(
                     text = "CADENCE",
@@ -162,10 +163,10 @@ fun AuthScreen(
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     Text(
-                        text = "Every song hides\na poem waiting\nto breathe.",
+                        text = "Turn your\nfavorite songs\ninto poems.",
                         style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 42.sp,
-                            lineHeight = 46.sp,
+                            fontSize = 40.sp,
+                            lineHeight = 44.sp,
                             fontStyle = FontStyle.Normal,
                         ),
                         color = VellumInk,
@@ -179,17 +180,17 @@ fun AuthScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        AuthPillar(Icons.Rounded.MenuBook, "Shape verse", Modifier.weight(1f))
-                        AuthPillar(Icons.Rounded.Mood, "Choose mood", Modifier.weight(1f))
-                        AuthPillar(Icons.Rounded.GraphicEq, "AI voice", Modifier.weight(1f))
+                        AuthPillar(Icons.Rounded.MenuBook, "Simple poems", Modifier.weight(1f))
+                        AuthPillar(Icons.Rounded.Mood, "Any mood", Modifier.weight(1f))
+                        AuthPillar(Icons.Rounded.GraphicEq, "Read aloud", Modifier.weight(1f))
                     }
 
                     if (errorMessage != null) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
@@ -223,10 +224,11 @@ fun AuthScreen(
                             )
                         },
                         enabled = !isLoading,
+                        fullWidth = true,
                         containerColor = WarmGoldPrimary,
                         contentColor = WarmGoldOnPrimary,
-                        depth = 5.dp,
-                        contentPaddingVertical = 15.dp,
+                        depth = 2.dp,
+                        contentPaddingVertical = 14.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("google_sign_in_button"),
@@ -264,25 +266,26 @@ private fun AuthPillar(
     label: String,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(Color.White.copy(alpha = 0.10f))
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = WarmGoldPrimary,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(18.dp),
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = VellumInk,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

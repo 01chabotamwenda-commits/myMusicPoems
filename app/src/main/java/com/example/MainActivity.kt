@@ -11,23 +11,30 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.HistoryEdu
 import androidx.compose.material.icons.outlined.LibraryBooks
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.HistoryEdu
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -55,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -66,6 +74,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.appcheck.configureAppCheck
 import com.example.audio.RecitationPlayer
+import com.example.audio.RecitationStatus
+import com.example.audio.SongListenRecorder
+import com.example.audio.SongPreviewPlayer
 import com.example.auth.authStateFlow
 import com.example.auth.signOut
 import com.example.data.LyricsSearchService
@@ -79,6 +90,7 @@ import com.example.ui.components.AccountDialog
 import com.example.ui.components.TactileIconButton
 import com.example.ui.screens.AnthologyScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.EditPoemScreen
 import com.example.ui.screens.ReadingRoomScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.theme.CadenceTheme
@@ -143,9 +155,15 @@ private enum class CadenceTab(
 ) {
     STUDIO(
         labelRes = R.string.nav_studio,
-        selectedIcon = Icons.Rounded.AutoAwesome,
-        unselectedIcon = Icons.Outlined.AutoAwesome,
+        selectedIcon = Icons.Rounded.HistoryEdu,
+        unselectedIcon = Icons.Outlined.HistoryEdu,
         tag = "nav_studio_tab",
+    ),
+    EDIT(
+        labelRes = R.string.nav_edit,
+        selectedIcon = Icons.Rounded.EditNote,
+        unselectedIcon = Icons.Outlined.EditNote,
+        tag = "nav_edit_tab",
     ),
     ANTHOLOGY(
         labelRes = R.string.nav_anthology,
@@ -188,6 +206,7 @@ private fun AuthenticatedCadenceApp(
     preferences: ThemePreferences,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
@@ -211,8 +230,14 @@ private fun AuthenticatedCadenceApp(
     )
 
     val recitationPlayer = remember(context) { RecitationPlayer(context) }
-    DisposableEffect(recitationPlayer) {
-        onDispose { recitationPlayer.release() }
+    val songPreviewPlayer = remember { SongPreviewPlayer() }
+    val songListenRecorder = remember(context) { SongListenRecorder(context) }
+    DisposableEffect(recitationPlayer, songPreviewPlayer, songListenRecorder) {
+        onDispose {
+            recitationPlayer.release()
+            songPreviewPlayer.release()
+            songListenRecorder.release()
+        }
     }
 
     val preferredVoiceId by preferences.preferredVoiceId.collectAsStateWithLifecycle(initialValue = null)
@@ -220,17 +245,29 @@ private fun AuthenticatedCadenceApp(
     val studioForm by viewModel.studioForm.collectAsStateWithLifecycle()
     val songSearchQuery by viewModel.songSearchQuery.collectAsStateWithLifecycle()
     val lyricsSearchState by viewModel.lyricsSearchState.collectAsStateWithLifecycle()
+    val loadingLyricsId by viewModel.loadingLyricsId.collectAsStateWithLifecycle()
     val craftState by viewModel.craftState.collectAsStateWithLifecycle()
     val reshapeState by viewModel.reshapeState.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val activePoem by viewModel.activePoem.collectAsStateWithLifecycle()
+    val editablePoem by viewModel.editablePoem.collectAsStateWithLifecycle()
+    val pendingAiPreview by viewModel.pendingAiPreview.collectAsStateWithLifecycle()
+    val canUndoEdit by viewModel.canUndoEdit.collectAsStateWithLifecycle()
+    val editMode by viewModel.editMode.collectAsStateWithLifecycle()
+    val editChatMessages by viewModel.editChatMessages.collectAsStateWithLifecycle()
+    val editState by viewModel.editState.collectAsStateWithLifecycle()
+    val manualCheckState by viewModel.manualCheckState.collectAsStateWithLifecycle()
+    val songListenState by viewModel.songListenState.collectAsStateWithLifecycle()
+    val listenRecorderState by songListenRecorder.state.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     val recitationState by recitationPlayer.state.collectAsStateWithLifecycle()
+    val previewState by songPreviewPlayer.state.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(CadenceTab.STUDIO) }
     var showAccountDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val isKeyboardOpen = WindowInsets.ime.getBottom(density) > 0
 
     LaunchedEffect(toastMessage) {
         val msg = toastMessage
@@ -240,14 +277,26 @@ private fun AuthenticatedCadenceApp(
         }
     }
 
+    LaunchedEffect(previewState.errorSongId) {
+        if (previewState.errorSongId != null) {
+            snackbarHostState.showSnackbar("Couldn't play preview for this song.")
+        }
+    }
+
     LaunchedEffect(activePoem?.id, activePoem?.stanzas, preferredVoiceId) {
         val poem = activePoem
         if (poem != null) {
+            songPreviewPlayer.stop()
+            songListenRecorder.cancel()
             recitationPlayer.loadPoem(poem, preferredVoiceId)
         } else {
             recitationPlayer.stop()
         }
     }
+
+    val isPreviewPlaying = recitationState.status == RecitationStatus.PLAYING ||
+        recitationState.status == RecitationStatus.SYNTHESIZING ||
+        recitationState.status == RecitationStatus.PREPARING
 
     val poemCount = (anthologyState as? AnthologyUiState.Success)?.poems?.size ?: 0
     val userInitial = (user.displayName?.firstOrNull() ?: user.email?.firstOrNull() ?: 'C').uppercaseChar()
@@ -269,12 +318,15 @@ private fun AuthenticatedCadenceApp(
                 recitationPlayer.selectVoice(voice)
                 scope.launch { preferences.setPreferredVoiceId(voice.id) }
             },
-            onUseDeviceFallback = {
-                recitationPlayer.playDeviceFallbackNow()
-            },
+            onUseDeviceFallback = { recitationPlayer.playDeviceFallbackNow() },
             onPaceChange = { pace -> recitationPlayer.setPaceMultiplier(pace) },
             onToggleLike = { viewModel.toggleLike(poemToRead) },
+            onToggleBookmark = { viewModel.toggleBookmarked(poemToRead) },
             onSaveIfUnsaved = { viewModel.saveActivePoemIfUnsaved() },
+            onEdit = {
+                viewModel.openEditorForCurrentPoem(poemToRead)
+                currentTab = CadenceTab.EDIT
+            },
             onDelete = { viewModel.deletePoem(poemToRead) },
             onReshape = { mood, form -> viewModel.reshapeActivePoem(mood, form) },
         )
@@ -294,7 +346,14 @@ private fun AuthenticatedCadenceApp(
                             val selected = currentTab == tab
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { currentTab = tab },
+                                onClick = {
+                                    if (tab != CadenceTab.STUDIO) {
+                                        songPreviewPlayer.stop()
+                                        songListenRecorder.cancel()
+                                    }
+                                    if (tab != CadenceTab.EDIT) recitationPlayer.stop()
+                                    currentTab = tab
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -306,6 +365,12 @@ private fun AuthenticatedCadenceApp(
                             )
                         }
                     }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(0.5.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    )
                 }
 
                 Scaffold(
@@ -321,23 +386,25 @@ private fun AuthenticatedCadenceApp(
                                 Text(
                                     text = when (currentTab) {
                                         CadenceTab.STUDIO -> stringResource(R.string.studio_title)
+                                        CadenceTab.EDIT -> stringResource(R.string.edit_title)
                                         CadenceTab.ANTHOLOGY -> stringResource(R.string.anthology_title)
                                     },
-                                    style = MaterialTheme.typography.headlineLarge,
+                                    style = MaterialTheme.typography.headlineMedium,
                                     color = MaterialTheme.colorScheme.onBackground,
                                 )
                             },
                             actions = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    modifier = Modifier.padding(end = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                                    modifier = Modifier.padding(end = 4.dp),
                                 ) {
                                     TactileIconButton(
                                         onClick = {
                                             val nextMode = if (isDarkActive) ThemeMode.LIGHT else ThemeMode.DARK
                                             scope.launch { preferences.setThemeMode(nextMode) }
                                         },
+                                        visualSize = 34.dp,
                                         modifier = Modifier.testTag("toggle_theme_button"),
                                     ) {
                                         Icon(
@@ -345,26 +412,27 @@ private fun AuthenticatedCadenceApp(
                                             else Icons.Rounded.DarkMode,
                                             contentDescription = stringResource(R.string.cd_toggle_theme),
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(19.dp),
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                     TactileIconButton(
                                         onClick = { showAccountDialog = true },
                                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+                                        visualSize = 34.dp,
                                         modifier = Modifier.testTag("account_menu_button"),
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(32.dp)
+                                                .size(30.dp)
                                                 .clip(CircleShape)
                                                 .background(MaterialTheme.colorScheme.primaryContainer),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
                                                 text = userInitial.toString(),
-                                                style = MaterialTheme.typography.titleMedium,
+                                                style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             )
                                         }
@@ -374,30 +442,50 @@ private fun AuthenticatedCadenceApp(
                         )
                     },
                     bottomBar = {
-                        if (!useNavRail) {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 4.dp,
-                            ) {
-                                CadenceTab.entries.forEach { tab ->
-                                    val selected = currentTab == tab
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { currentTab = tab },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = stringResource(tab.labelRes),
-                                            )
-                                        },
-                                        label = { Text(stringResource(tab.labelRes)) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            selectedTextColor = MaterialTheme.colorScheme.onBackground,
-                                        ),
-                                        modifier = Modifier.testTag(tab.tag),
-                                    )
+                        // Hide bottom NavigationBar when keyboard is open so typing fields never get squeezed
+                        if (!useNavRail && !isKeyboardOpen) {
+                            Column {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                )
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 0.dp,
+                                ) {
+                                    CadenceTab.entries.forEach { tab ->
+                                        val selected = currentTab == tab
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = {
+                                                if (tab != CadenceTab.STUDIO) {
+                                                    songPreviewPlayer.stop()
+                                                    songListenRecorder.cancel()
+                                                }
+                                                if (tab != CadenceTab.EDIT) recitationPlayer.stop()
+                                                currentTab = tab
+                                            },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = stringResource(tab.labelRes),
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(tab.labelRes),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                )
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                selectedTextColor = MaterialTheme.colorScheme.onBackground,
+                                            ),
+                                            modifier = Modifier.testTag(tab.tag),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -408,20 +496,119 @@ private fun AuthenticatedCadenceApp(
                             form = studioForm,
                             songSearchQuery = songSearchQuery,
                             lyricsSearchState = lyricsSearchState,
+                            loadingLyricsId = loadingLyricsId,
+                            previewState = previewState,
+                            listenRecorderState = listenRecorderState,
+                            songListenState = songListenState,
                             craftState = craftState,
-                            onSongSearchQueryChange = viewModel::updateSongSearchQuery,
-                            onSearchSongsClick = viewModel::searchSongLyrics,
-                            onSelectSearchResult = viewModel::selectLyricsSearchResult,
-                            onDismissSearch = viewModel::dismissLyricsSearch,
+                            onSongSearchQueryChange = { q ->
+                                if (q.isBlank()) songPreviewPlayer.stop()
+                                viewModel.updateSongSearchQuery(q)
+                            },
+                            onSearchSongsClick = {
+                                songPreviewPlayer.stop()
+                                viewModel.searchSongLyrics()
+                            },
+                            onStartListening = {
+                                songPreviewPlayer.stop()
+                                recitationPlayer.stop()
+                                viewModel.dismissSongListenStatus()
+                                scope.launch {
+                                    val clip = songListenRecorder.recordClip()
+                                    if (clip != null) {
+                                        viewModel.identifySongClip(clip)
+                                    }
+                                }
+                            },
+                            onStopListening = { songListenRecorder.stopEarly() },
+                            onDismissListenStatus = viewModel::dismissSongListenStatus,
+                            onSelectSearchResult = { item ->
+                                songPreviewPlayer.stop()
+                                viewModel.selectLyricsSearchResult(item)
+                            },
+                            onTogglePreview = { item ->
+                                songPreviewPlayer.togglePreview(item.id, item.previewUrl)
+                            },
+                            onDismissSearch = {
+                                songPreviewPlayer.stop()
+                                viewModel.dismissLyricsSearch()
+                            },
                             onSongTitleChange = viewModel::updateSongTitle,
                             onArtistChange = viewModel::updateArtist,
                             onLyricsChange = viewModel::updateLyrics,
                             onMoodSelect = viewModel::updateSelectedMood,
                             onFormSelect = viewModel::updateSelectedForm,
-                            onSampleSelect = viewModel::applySampleSong,
-                            onClearForm = viewModel::clearStudioForm,
-                            onCraftClick = { viewModel.craftPoem(onPoemReady = {}) },
+                            onSampleSelect = { sample ->
+                                songPreviewPlayer.stop()
+                                viewModel.applySampleSong(sample)
+                            },
+                            onClearForm = {
+                                songPreviewPlayer.stop()
+                                viewModel.clearStudioForm()
+                            },
+                            onCraftClick = {
+                                songPreviewPlayer.stop()
+                                songListenRecorder.cancel()
+                                viewModel.craftPoem(onPoemReady = {})
+                            },
                             onDismissError = viewModel::dismissCraftError,
+                            contentPadding = innerPadding,
+                        )
+
+                        CadenceTab.EDIT -> EditPoemScreen(
+                            editablePoem = editablePoem,
+                            pendingAiPreview = pendingAiPreview,
+                            isPreviewPlaying = isPreviewPlaying,
+                            editMode = editMode,
+                            chatMessages = editChatMessages,
+                            editState = editState,
+                            manualCheckState = manualCheckState,
+                            canUndo = canUndoEdit,
+                            onEditModeChange = {
+                                recitationPlayer.stop()
+                                viewModel.setEditMode(it)
+                            },
+                            onSendMessage = {
+                                recitationPlayer.stop()
+                                viewModel.sendEditInstruction(it)
+                            },
+                            onDismissEditError = viewModel::dismissEditError,
+                            onApplyAiPreview = {
+                                recitationPlayer.stop()
+                                viewModel.applyPendingAiPreview()
+                            },
+                            onDiscardAiPreview = {
+                                recitationPlayer.stop()
+                                viewModel.discardPendingAiPreview()
+                            },
+                            onTogglePreviewRead = { preview ->
+                                if (isPreviewPlaying) {
+                                    recitationPlayer.stop()
+                                } else {
+                                    recitationPlayer.loadPoem(preview, preferredVoiceId)
+                                    recitationPlayer.play(preview, 0)
+                                }
+                            },
+                            onSaveManualEdit = viewModel::saveManualEdit,
+                            onApplySuggestion = viewModel::applySingleSuggestion,
+                            onDiscardSuggestion = viewModel::discardSingleSuggestion,
+                            onDismissManualCheck = viewModel::dismissManualCheck,
+                            onUndo = {
+                                recitationPlayer.stop()
+                                viewModel.undoLastEdit()
+                            },
+                            onReadPoem = {
+                                recitationPlayer.stop()
+                                viewModel.openPoem(it)
+                            },
+                            onGoToCreate = {
+                                recitationPlayer.stop()
+                                currentTab = CadenceTab.STUDIO
+                            },
+                            onGoToSaved = {
+                                recitationPlayer.stop()
+                                currentTab = CadenceTab.ANTHOLOGY
+                            },
                             contentPadding = innerPadding,
                         )
 
@@ -431,8 +618,11 @@ private fun AuthenticatedCadenceApp(
                             onSearchChange = viewModel::updateSearchQuery,
                             onMoodFilterClick = viewModel::updateMoodFilter,
                             onToggleFavorites = viewModel::toggleFavoritesOnly,
+                            onToggleBookmarked = viewModel::toggleBookmarkedOnly,
+                            onClearFilters = viewModel::clearAnthologyFilters,
                             onPoemClick = viewModel::openPoem,
                             onToggleLike = viewModel::toggleLike,
+                            onToggleBookmarkPoem = viewModel::toggleBookmarked,
                             onGoToStudio = { currentTab = CadenceTab.STUDIO },
                             contentPadding = innerPadding,
                         )
@@ -453,6 +643,8 @@ private fun AuthenticatedCadenceApp(
             onDismiss = { showAccountDialog = false },
             onSignOut = {
                 showAccountDialog = false
+                songPreviewPlayer.stop()
+                songListenRecorder.cancel()
                 recitationPlayer.stop()
                 signOut(credentialManager = credentialManager, scope = scope)
             },

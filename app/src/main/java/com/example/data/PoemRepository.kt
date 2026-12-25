@@ -66,6 +66,7 @@ class PoemRepository(
         selectedMood: String,
         draft: GeneratedPoemDraft,
         liked: Boolean = false,
+        bookmarked: Boolean = false,
     ): Result<String> {
         var docPath = "users/$userId/poems"
         return try {
@@ -109,6 +110,7 @@ class PoemRepository(
                 "suggestedRate" to safeRate,
                 "suggestedPitch" to safePitch,
                 "liked" to liked,
+                "bookmarked" to bookmarked,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
@@ -132,6 +134,28 @@ class PoemRepository(
             docRef.update(
                 mapOf(
                     "liked" to liked,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleBookmarked(userId: String, poemId: String, bookmarked: Boolean): Result<Unit> {
+        var docPath = "users/$userId/poems/$poemId"
+        return try {
+            val uid = requireUserId(userId)
+            require(poemId.isNotBlank()) { "Poem ID must not be blank." }
+            val docRef = poemsCollection(uid).document(poemId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "bookmarked" to bookmarked,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()

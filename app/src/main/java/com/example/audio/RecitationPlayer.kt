@@ -90,9 +90,11 @@ class RecitationPlayer(context: Context) {
 
     private var mediaPlayer: MediaPlayer? = null
     private var activeWavFile: File? = null
+    private var activeAudioVoiceId: String? = null
     private var progressTicker: Runnable? = null
     private var synthJob: Job? = null
-    private var lineTimingWeights: List<Float> = emptyList()
+    private var titleEndFraction: Float = 0f
+    private var lineEndFractions: List<Float> = emptyList()
 
     // Fallback on-device TextToSpeech
     private var tts: TextToSpeech? = null
@@ -185,10 +187,14 @@ class RecitationPlayer(context: Context) {
 
         if (currentPoem?.id != poem.id || queuedLines.map { it.text } != lines.map { it.text }) {
             stop()
+            releaseMediaPlayer()
             currentPoem = poem
             queuedLines = lines
-            lineTimingWeights = computeLineWeights(lines)
+            val timing = computeTimingMap(poem.poemTitle, lines)
+            titleEndFraction = timing.first
+            lineEndFractions = timing.second
             activeWavFile = null
+            activeAudioVoiceId = null
             _state.value = _state.value.copy(
                 lines = lines,
                 selectedVoice = recommended,
@@ -205,18 +211,40 @@ class RecitationPlayer(context: Context) {
     }
 
     fun selectVoice(voice: RecitationVoice) {
+        val previousVoice = _state.value.selectedVoice
         preferredVoiceOverride = voice
-        val wasPlaying = _state.value.status == RecitationStatus.PLAYING ||
+        if (previousVoice == voice) return
+
+        val wasActive = _state.value.status == RecitationStatus.PLAYING ||
             _state.value.status == RecitationStatus.SYNTHESIZING
+        val resumeLine = _state.value.activeLineIndex.coerceAtLeast(0)
+
+        // Always discard the previous voice's MediaPlayer & cached audio handle so the new voice plays
+        synthJob?.cancel()
+        synthJob = null
+        releaseMediaPlayer()
+        activeWavFile = null
+        activeAudioVoiceId = null
+        currentSessionId++
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+
         _state.value = _state.value.copy(
             selectedVoice = voice,
+            status = RecitationStatus.IDLE,
+            progressFraction = 0f,
+            positionMs = 0,
+            durationMs = 0,
+            isUsingAiAudio = false,
             errorBanner = null,
-            statusMessage = null,
+            statusMessage = if (!wasActive) "Voice set to ${voice.subtitle}. Tap Read aloud." else null,
         )
-        if (wasPlaying) {
+
+        if (wasActive) {
             val poem = currentPoem ?: return
-            stop()
-            play(poem, 0)
+            play(poem, resumeLine)
         }
     }
 
@@ -233,9 +261,13 @@ class RecitationPlayer(context: Context) {
             return
         }
 
-        // If we already have synthesized audio cached in memory for this exact session & voice, seek directly!
+        // Reuse MediaPlayer ONLY if it belongs to the exact currently selected voice
         val player = mediaPlayer
-        if (player != null && activeWavFile != null && _state.value.isUsingAiAudio) {
+        if (player != null &&
+            activeWavFile != null &&
+            activeAudioVoiceId == voice.id &&
+            _state.value.isUsingAiAudio
+        ) {
             val targetMs = estimateMsForLine(startLineIndex, player.duration)
             try {
                 player.seekTo(targetMs)
@@ -259,7 +291,7 @@ class RecitationPlayer(context: Context) {
         currentSessionId++
         _state.value = _state.value.copy(
             status = RecitationStatus.SYNTHESIZING,
-            statusMessage = "Generating ${voice.displayName}'s expressive reading…",
+            statusMessage = "Preparing ${voice.subtitle.lowercase()} voice…",
             activeLineIndex = startLineIndex,
             activeStanzaIndex = lines.getOrNull(startLineIndex)?.stanzaIndex ?: -1,
             isUsingAiAudio = true,
@@ -270,6 +302,7 @@ class RecitationPlayer(context: Context) {
                 val result = geminiTts.synthesizePoemAudio(poem, voice)
                 result.onSuccess { wavFile ->
                     activeWavFile = wavFile
+                    activeAudioVoiceId = voice.id
                     startMediaPlayback(wavFile, startLineIndex)
                 }.onFailure { err ->
                     Log.w(TAG, "Gemini AI voice failed", err)
@@ -278,7 +311,7 @@ class RecitationPlayer(context: Context) {
                         statusMessage = null,
                         isUsingAiAudio = false,
                         errorBanner = err.localizedMessage
-                            ?: "AI voice is temporarily busy. Try again or tap Device voice below.",
+                            ?: "AI voice isn't available right now. Tap Use phone voice to listen.",
                     )
                 }
             } catch (e: CancellationException) {
@@ -312,7 +345,7 @@ class RecitationPlayer(context: Context) {
                         durationMs = duration,
                         positionMs = targetMs,
                         isUsingAiAudio = true,
-                        statusMessage = "Reading with ${_state.value.selectedVoice.displayName} (Gemini AI)",
+                        statusMessage = "Reading · ${_state.value.selectedVoice.subtitle}",
                         errorBanner = null,
                     )
                     startProgressTicker()
@@ -334,7 +367,7 @@ class RecitationPlayer(context: Context) {
                     mainHandler.post {
                         stop()
                         _state.value = _state.value.copy(
-                            errorBanner = "Couldn't play audio clip. Try again or switch to Device voice.",
+                            errorBanner = "Couldn't play audio. Try again or tap Use phone voice.",
                         )
                     }
                     true
@@ -347,7 +380,7 @@ class RecitationPlayer(context: Context) {
             _state.value = _state.value.copy(
                 status = RecitationStatus.IDLE,
                 statusMessage = null,
-                errorBanner = "Playback failed. Try regenerating or switching voice.",
+                errorBanner = "Couldn't start audio. Try again or switch voice.",
             )
         }
     }
@@ -503,30 +536,56 @@ class RecitationPlayer(context: Context) {
         progressTicker = null
     }
 
-    private fun computeLineWeights(lines: List<RecitationLine>): List<Float> {
-        if (lines.isEmpty()) return emptyList()
-        val raw = lines.map { line ->
-            val words = line.text.split(Regex("\\s+")).size.coerceAtLeast(2)
-            words.toFloat() + if (line.isLastInStanza) 2.2f else 0.7f
+    private fun computeTimingMap(poemTitle: String, lines: List<RecitationLine>): Pair<Float, List<Float>> {
+        if (lines.isEmpty()) return 0f to emptyList()
+
+        // Match GeminiTtsService.buildCleanScript(), which reads the title first before line 0
+        val titleWeight = if (poemTitle.isNotBlank()) {
+            spokenWeightOf(poemTitle) + 1.4f
+        } else 0f
+
+        val lineWeights = lines.map { line ->
+            val pause = when {
+                line.isLastInStanza -> 1.5f
+                line.text.endsWith("...") || line.text.endsWith("…") -> 1.0f
+                line.text.endsWith(".") || line.text.endsWith("?") || line.text.endsWith("!") -> 0.8f
+                line.text.endsWith("—") || line.text.endsWith(";") || line.text.endsWith(":") -> 0.55f
+                line.text.endsWith(",") -> 0.35f
+                else -> 0.25f
+            }
+            spokenWeightOf(line.text) + pause
         }
-        val total = raw.sum().coerceAtLeast(1f)
-        var acc = 0f
-        return raw.map { w ->
-            acc += w / total
-            acc.coerceAtMost(1f)
+
+        val total = (titleWeight + lineWeights.sum()).coerceAtLeast(1f)
+        val titleEnd = (titleWeight / total).coerceIn(0f, 0.35f)
+        var acc = titleWeight
+        val ends = lineWeights.map { w ->
+            acc += w
+            (acc / total).coerceAtMost(1f)
         }
+        return titleEnd to ends
+    }
+
+    private fun spokenWeightOf(text: String): Float {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return 1f
+        val words = cleaned.split(Regex("\\s+")).count { it.isNotBlank() }.toFloat()
+        val letters = cleaned.count { it.isLetterOrDigit() }.toFloat()
+        return (words * 0.65f + letters * 0.14f).coerceAtLeast(1.2f)
     }
 
     private fun lineIndexForFraction(fraction: Float): Int {
-        if (lineTimingWeights.isEmpty()) return -1
-        val adjusted = (fraction * 1.04f - 0.04f).coerceIn(0f, 1f)
-        val idx = lineTimingWeights.indexOfFirst { adjusted <= it }
+        if (lineEndFractions.isEmpty()) return -1
+        // Small forward offset prevents the highlight from trailing behind the reader's voice
+        val adjusted = (fraction + 0.015f).coerceIn(0f, 1f)
+        if (adjusted < titleEndFraction) return -1
+        val idx = lineEndFractions.indexOfFirst { adjusted < it }
         return if (idx >= 0) idx else queuedLines.lastIndex
     }
 
     private fun estimateMsForLine(lineIndex: Int, durationMs: Int): Int {
-        if (lineIndex <= 0 || lineTimingWeights.isEmpty()) return 0
-        val prevFraction = lineTimingWeights.getOrElse(lineIndex - 1) { 0f }
+        if (lineEndFractions.isEmpty() || lineIndex <= 0) return 0
+        val prevFraction = lineEndFractions.getOrElse(lineIndex - 1) { titleEndFraction }
         return (durationMs * prevFraction).toInt().coerceIn(0, durationMs)
     }
 
@@ -538,7 +597,7 @@ class RecitationPlayer(context: Context) {
             _state.value = _state.value.copy(
                 status = RecitationStatus.PREPARING,
                 isUsingAiAudio = false,
-                statusMessage = "Preparing offline device voice…",
+                statusMessage = "Loading phone voice…",
             )
             return
         }
@@ -553,7 +612,7 @@ class RecitationPlayer(context: Context) {
         _state.value = _state.value.copy(
             status = RecitationStatus.PLAYING,
             isUsingAiAudio = false,
-            statusMessage = "Reading with offline Device voice",
+            statusMessage = "Reading · Phone voice",
             activeLineIndex = startIndex,
             activeStanzaIndex = queuedLines.getOrNull(startIndex)?.stanzaIndex ?: -1,
         )
