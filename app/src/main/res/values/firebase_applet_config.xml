@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-cadence-4806f218-d6b8-46ca-af00-79f40ed735c6</string>
+    <string name="recaptcha_site_key" translatable="false">6LflrlAuAAAAAPTKe9jA3shla0E8GYetxZrCKwZy</string>
+</resources>

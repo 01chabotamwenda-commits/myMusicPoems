@@ -1,0 +1,6 @@
+{
+  "name": "Cadence",
+  "description": "Transform your favorite song lyrics into evocative poems with mood matching and expressive read-aloud guidance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

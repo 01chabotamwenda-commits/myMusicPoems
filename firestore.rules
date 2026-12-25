@@ -1,0 +1,99 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPoem(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.songTitle is string && data.songTitle.size() >= 1 && data.songTitle.size() <= 120 &&
+             (!('artist' in data) || (data.artist is string && data.artist.size() <= 120)) &&
+             data.originalLyrics is string && data.originalLyrics.size() >= 1 && data.originalLyrics.size() <= 12000 &&
+             data.poemTitle is string && data.poemTitle.size() >= 1 && data.poemTitle.size() <= 120 &&
+             data.detectedMood is string && data.detectedMood.size() >= 1 && data.detectedMood.size() <= 40 &&
+             data.selectedMood is string && data.selectedMood.size() >= 1 && data.selectedMood.size() <= 40 &&
+             data.finalMood is string && data.finalMood.size() >= 1 && data.finalMood.size() <= 40 &&
+             data.poeticForm is string && data.poeticForm.size() >= 1 && data.poeticForm.size() <= 60 &&
+             data.poemBody is string && data.poemBody.size() >= 1 && data.poemBody.size() <= 10000 &&
+             data.stanzas is list && data.stanzas.size() >= 1 && data.stanzas.size() <= 24 &&
+             (data.stanzas.size() == 0 || data.stanzas[0] is string) &&
+             (!('repetitionNote' in data) || (data.repetitionNote is string && data.repetitionNote.size() <= 600)) &&
+             data.recitationNotes is string && data.recitationNotes.size() <= 1000 &&
+             data.pauseMarks is list && data.pauseMarks.size() <= 24 &&
+             (data.pauseMarks.size() == 0 || data.pauseMarks[0] is string) &&
+             data.suggestedRate is number && data.suggestedRate >= 0.6 && data.suggestedRate <= 1.3 &&
+             data.suggestedPitch is number && data.suggestedPitch >= 0.7 && data.suggestedPitch <= 1.3 &&
+             data.liked is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/poems/{poemId} {
+      // User-scoped subcollection: isolate list via path wildcard without referencing resource.data
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(poemId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(poemId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'songTitle', 'originalLyrics', 'poemTitle',
+                         'detectedMood', 'selectedMood', 'finalMood', 'poeticForm',
+                         'poemBody', 'stanzas', 'recitationNotes', 'pauseMarks',
+                         'suggestedRate', 'suggestedPitch', 'liked',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'songTitle', 'artist', 'originalLyrics', 'poemTitle',
+                         'detectedMood', 'selectedMood', 'finalMood', 'poeticForm',
+                         'poemBody', 'stanzas', 'repetitionNote', 'recitationNotes',
+                         'pauseMarks', 'suggestedRate', 'suggestedPitch', 'liked',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPoem(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidPoem(incoming()) &&
+                       isOwner(userId) &&
+                       isValidId(poemId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Toggle Favorite
+                         incoming().diff(existing()).affectedKeys().hasOnly(['liked', 'updatedAt']) ||
+                         // Action: Re-shape or Edit Poem Metadata/Content
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'poemTitle', 'selectedMood', 'finalMood', 'poeticForm',
+                           'poemBody', 'stanzas', 'repetitionNote', 'recitationNotes',
+                           'pauseMarks', 'suggestedRate', 'suggestedPitch', 'liked',
+                           'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(poemId);
+    }
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "entities": {
+    "PoemRecord": {
+      "title": "PoemRecord",
+      "description": "A poem crafted from song lyrics with mood shaping, repetition distillation notes, and expressive read-aloud pacing metadata.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the poem owner."
+        },
+        "songTitle": {
+          "type": "string",
+          "description": "Title of the source song."
+        },
+        "artist": {
+          "type": "string",
+          "description": "Optional artist or songwriter name."
+        },
+        "originalLyrics": {
+          "type": "string",
+          "description": "Original song lyrics supplied by the user."
+        },
+        "poemTitle": {
+          "type": "string",
+          "description": "Evocative title of the crafted poem."
+        },
+        "detectedMood": {
+          "type": "string",
+          "description": "Primary emotional mood detected directly from the song lyrics."
+        },
+        "selectedMood": {
+          "type": "string",
+          "description": "User mood choice (MATCH_SONG or a specific mood name)."
+        },
+        "finalMood": {
+          "type": "string",
+          "description": "Resulting mood realized in the poem."
+        },
+        "poeticForm": {
+          "type": "string",
+          "description": "Poetic form used to shape the poem (e.g., Lyric Stanzas, Free Verse)."
+        },
+        "poemBody": {
+          "type": "string",
+          "description": "Full poem text with blank lines separating stanzas."
+        },
+        "stanzas": {
+          "type": "array",
+          "description": "Ordered list of poem stanzas (each string contains lines separated by newlines)."
+        },
+        "repetitionNote": {
+          "type": "string",
+          "description": "Brief note explaining how repeated choruses or hooks were distilled into poetry."
+        },
+        "recitationNotes": {
+          "type": "string",
+          "description": "Guidance explaining tone, breathing, and emotional arc for reading the poem aloud."
+        },
+        "pauseMarks": {
+          "type": "array",
+          "description": "Short per-stanza delivery cues guiding read-aloud pacing and emphasis."
+        },
+        "suggestedRate": {
+          "type": "number",
+          "description": "Recommended speech rate for expressive read-aloud playback (0.6 to 1.3)."
+        },
+        "suggestedPitch": {
+          "type": "number",
+          "description": "Recommended voice pitch for expressive read-aloud playback (0.7 to 1.3)."
+        },
+        "liked": {
+          "type": "boolean",
+          "description": "Whether the user favorited this poem."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when saved; clients must submit FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated; clients must submit FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "songTitle",
+        "originalLyrics",
+        "poemTitle",
+        "detectedMood",
+        "selectedMood",
+        "finalMood",
+        "poeticForm",
+        "poemBody",
+        "stanzas",
+        "recitationNotes",
+        "pauseMarks",
+        "suggestedRate",
+        "suggestedPitch",
+        "liked",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/poems/{poemId}": {
+      "schema": {
+        "$ref": "#/entities/PoemRecord"
+      },
+      "description": "Private user-scoped poetry anthology containing poems extracted from liked songs."
+    }
+  }
+}
